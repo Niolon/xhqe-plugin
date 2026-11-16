@@ -1,0 +1,4 @@
+xharpy-qe-files/**
+__pycache__/
+*.pyc
+dist/

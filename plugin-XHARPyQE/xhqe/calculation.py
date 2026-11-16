@@ -1,0 +1,239 @@
+"""One form-factor calculation: inputs in, .tscb out.
+
+The work folder persists between HAR cycles. The previous cycle's density,
+wavefunctions and MBIS/EMBIS partition seed the next run when the model only
+moved a little (restart_verdict); otherwise that state is discarded and the
+run starts from scratch. A restart is only a starting guess, so a wrong call
+costs SCF iterations, never correctness, and a restarted run that fails is
+repeated from scratch once.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import shutil
+from dataclasses import dataclass, replace
+from typing import Callable, Dict, List, Optional
+
+from . import functionals, process, pseudo, qe_input
+from .binaries import Toolchain
+from .crystal import HKL, P1Cell
+from .pseudo import PseudoLibrary
+from .settings import CalculationSettings
+
+PW_INPUT = "pw.in"
+HKL_FILE = "xharpy.hkl"
+STATE_FILE = "partition.state"
+SNAPSHOT_FILE = "previous_cycle.json"
+
+MAX_SHIFT = 0.3          # Angstrom; HAR moves atoms by <~0.1 A per cycle, model edits by ~1 A
+MAX_CELL_CHANGE = 0.01   # Angstrom, per cell-vector component
+
+
+class CalculationError(RuntimeError):
+  pass
+
+
+@dataclass(frozen=True)
+class Result:
+  table: str       # the .tscb file
+  metadata: str    # <table>.model.json, may be missing
+  log: str
+  settings: CalculationSettings   # as used, with the resolved cutoffs
+
+
+def snapshot(cell: P1Cell, settings: CalculationSettings) -> dict:
+  """What restart_verdict compares between consecutive cycles (JSON-compatible)."""
+  return json.loads(json.dumps({
+    "settings": {"functional": settings.functional, "family": settings.family,
+                 "cutoffs": [settings.ecutwfc, settings.ecutrho], "kpoints": settings.kpoints},
+    "elements": [a.element for a in cell.atoms],
+    "cell": [list(v) for v in cell.cell_vectors],
+    "positions": [list(a.frac) for a in cell.atoms],
+  }))
+
+
+def _largest_shift(cell_vectors, old_positions, new_positions) -> float:
+  """Largest atomic displacement in Angstrom, up to lattice translations."""
+  largest = 0.0
+  for x, y in zip(old_positions, new_positions):
+    d = [a - b - round(a - b) for a, b in zip(x, y)]
+    cart = [sum(d[j] * cell_vectors[j][i] for j in range(3)) for i in range(3)]
+    largest = max(largest, math.sqrt(sum(c * c for c in cart)))
+  return largest
+
+
+def restart_verdict(previous: Optional[dict], current: dict) -> Optional[str]:
+  """None when the previous cycle may seed this run, otherwise why it may not."""
+  if previous is None:
+    return "no previous cycle"
+  if previous.get("settings") != current["settings"]:
+    return "calculation settings changed"
+  if previous.get("elements") != current["elements"]:
+    return "atoms were added, removed or changed type"
+  change = max(abs(a - b) for u, v in zip(previous["cell"], current["cell"]) for a, b in zip(u, v))
+  if change > MAX_CELL_CHANGE:
+    return "the unit cell changed"
+  shift = _largest_shift(current["cell"], previous["positions"], current["positions"])
+  if shift > MAX_SHIFT:
+    return "atoms moved by up to %.2f A" % shift
+  return None
+
+
+def _load_snapshot(work_dir: str) -> Optional[dict]:
+  path = os.path.join(work_dir, SNAPSHOT_FILE)
+  if not os.path.isfile(path):
+    return None
+  try:
+    with open(path, encoding="utf-8") as f:
+      return json.load(f)
+  except ValueError:
+    return None
+
+
+def _save_snapshot(work_dir: str, state: dict) -> None:
+  with open(os.path.join(work_dir, SNAPSHOT_FILE), "w", encoding="utf-8") as f:
+    json.dump(state, f)
+
+
+def _discard_restart_data(work_dir: str) -> None:
+  shutil.rmtree(os.path.join(work_dir, qe_input.OUTDIR), ignore_errors=True)
+  for name in (STATE_FILE, STATE_FILE + ".previous"):
+    if os.path.exists(os.path.join(work_dir, name)):
+      os.remove(os.path.join(work_dir, name))
+
+
+def _has_qe_restart(work_dir: str) -> bool:
+  return os.path.isfile(os.path.join(
+    work_dir, qe_input.OUTDIR, qe_input.PREFIX + ".save", "data-file-schema.xml"))
+
+
+def _write(work_dir: str, file_name: str, text: str) -> None:
+  with open(os.path.join(work_dir, file_name), "w", encoding="ascii", newline="\n") as f:
+    f.write(text)
+
+
+def _stage(work_dir: str, sources: Dict[str, str]) -> Dict[str, str]:
+  """Copy dataset files next to pw.in: QE then never sees paths with spaces or odd characters.
+  Returns element -> file name inside PSEUDO_DIR."""
+  target = os.path.join(work_dir, qe_input.PSEUDO_DIR)
+  os.makedirs(target, exist_ok=True)
+  names = {}
+  for element, src in sources.items():
+    name = os.path.basename(src)
+    dst = os.path.join(target, name)
+    if not os.path.isfile(dst) or os.path.getsize(dst) != os.path.getsize(src):
+      shutil.copyfile(src, dst)
+    names[element] = name
+  return names
+
+
+def _require_closed_shell(cell: P1Cell) -> None:
+  """Runs are closed-shell (nspin = 1). Open-shell crystals need per-species
+  starting magnetizations, which the plugin does not offer yet."""
+  if cell.electrons % 2:
+    raise CalculationError(
+      "The unit cell has an odd number of electrons (%d); open-shell structures "
+      "are not supported yet." % cell.electrons)
+
+
+def _check_functional(log: str, settings: CalculationSettings) -> None:
+  """Refuse a table computed with anything but the requested functional."""
+  expected = functionals.get(settings.functional).xc_ids
+  if expected is None or not os.path.isfile(log):
+    return
+  with open(log, encoding="utf-8", errors="replace") as f:
+    resolved = functionals.resolved_xc_ids(f.read())
+  if resolved is None:
+    return  # QE stopped before printing it; the run error says why
+  if resolved != expected:
+    raise CalculationError("QE resolved %s to XC indices %s instead of %s; see %s"
+                           % (settings.functional, resolved, expected, log))
+
+
+def resolve_cutoffs(settings: CalculationSettings, upf_paths: List[str],
+                    needed_ecutrho: float) -> CalculationSettings:
+  """Apply the recommended cutoffs and make sure the FFT grid resolves the data."""
+  if settings.recommended_cutoffs:
+    wfc, rho = pseudo.recommended_cutoffs(upf_paths)
+    rho = max(rho, 4.0 * wfc, float(math.ceil(needed_ecutrho)))
+    return replace(settings, ecutwfc=wfc, ecutrho=rho)
+  if settings.ecutrho < needed_ecutrho:
+    raise CalculationError(
+      "ecutrho = %.0f Ry cannot resolve the highest Miller index; use at least %.0f Ry."
+      % (settings.ecutrho, math.ceil(needed_ecutrho)))
+  return settings
+
+
+def compute(cell: P1Cell, reflections: List[HKL], settings: CalculationSettings,
+            toolchain: Toolchain, pseudos: PseudoLibrary, work_dir: str, name: str,
+            on_output: Optional[Callable[[str], None]] = None,
+            should_stop: Optional[Callable[[], bool]] = None) -> Result:
+  if not reflections:
+    raise CalculationError("No reflections to compute.")
+  _require_closed_shell(cell)
+  functional = functionals.PSEUDO_FUNCTIONAL
+  upf = pseudos.ensure(cell.elements, functional, settings.family, on_output, should_stop)
+  settings = resolve_cutoffs(settings, list(upf.values()),
+                             qe_input.minimum_ecutrho(cell, reflections))
+
+  os.makedirs(work_dir, exist_ok=True)
+  current = snapshot(cell, settings)
+  reason = restart_verdict(_load_snapshot(work_dir), current)
+  if reason is None and not _has_qe_restart(work_dir):
+    reason = "no restart data from the previous cycle"
+  if reason is not None:
+    _discard_restart_data(work_dir)
+  _save_snapshot(work_dir, current)
+  restart_qe = reason is None
+
+  pseudo_names = _stage(work_dir, upf)
+  companions = None
+  if settings.family != "paw":
+    companions = _stage(work_dir, {e: pseudos.companion(e, functional, settings.family)
+                                   for e in cell.elements})
+
+  table = name + ".tscb"
+  _write(work_dir, PW_INPUT, qe_input.pw_input(cell, pseudo_names, settings, restart_qe))
+  _write(work_dir, "xharpy.in",
+         qe_input.xharpy_input(cell, settings, HKL_FILE, table, STATE_FILE, companions))
+  _write(work_dir, HKL_FILE, qe_input.hkl_text(reflections))
+  table_path = os.path.join(work_dir, table)
+  if os.path.exists(table_path):
+    os.remove(table_path)
+
+  if on_output:
+    on_output("XHARPy-QE: %d atoms in the cell, %d reflections, %s on %s %s datasets, "
+              "%s partition, cutoffs %.0f/%.0f Ry, %d thread(s)%s\n"
+              % (len(cell.atoms), len(reflections), settings.functional,
+                 functional.upper(), settings.family.upper(), settings.partition,
+                 settings.ecutwfc, settings.ecutrho, settings.threads,
+                 "; restarting from the previous cycle" if restart_qe
+                 else "; starting from scratch: " + reason))
+  log = os.path.join(work_dir, name + ".xhqe.log")
+
+  def run():
+    process.run([toolchain.qe, "-in", PW_INPUT], cwd=work_dir, log_path=log,
+                env={"OMP_NUM_THREADS": str(settings.threads)},
+                on_output=on_output, should_stop=should_stop)
+
+  try:
+    run()
+  except process.ProcessFailed as e:
+    _check_functional(log, settings)
+    if not restart_qe:
+      raise CalculationError(str(e))
+    if on_output:
+      on_output("XHARPy-QE: the restarted run failed; repeating it from scratch.\n")
+    _discard_restart_data(work_dir)
+    _write(work_dir, PW_INPUT, qe_input.pw_input(cell, pseudo_names, settings, False))
+    try:
+      run()
+    except process.ProcessFailed as e:
+      _check_functional(log, settings)
+      raise CalculationError(str(e))
+  _check_functional(log, settings)
+  if not os.path.isfile(table_path):
+    raise CalculationError("xharpy-qe.x finished without writing %s; see %s" % (table, log))
+  return Result(table_path, table_path + ".model.json", log, settings)

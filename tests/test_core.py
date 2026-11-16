@@ -1,0 +1,534 @@
+"""Tests for the layers that do not need Olex2 or cctbx.
+
+  python -m unittest discover -s tests
+"""
+import datetime
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+import zipfile
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "plugin-XHARPyQE"))
+
+from xhqe import (binaries, calculation, functionals, process, pseudo, qe_input,  # noqa: E402
+                  refine_details, settings)
+from xhqe.crystal import CellAtom, P1Cell  # noqa: E402
+from xhqe.settings import CalculationSettings, SettingsError, from_params, parse_kpoints  # noqa: E402
+
+CUBE = ((10.0, 0.0, 0.0), (0.0, 10.0, 0.0), (0.0, 0.0, 10.0))
+
+
+def water_pair() -> P1Cell:
+  """Two water molecules related by an inversion centre; the asymmetric unit is one molecule."""
+  sites = [("O", (0.1, 0.1, 0.1)), ("H", (0.18, 0.1, 0.1)), ("H", (0.1, 0.18, 0.1))]
+  atoms = []
+  for index, (element, x) in enumerate(sites):
+    atoms.append(CellAtom(element, x, index))
+    atoms.append(CellAtom(element, tuple(1.0 - v for v in x), index))
+  return P1Cell(CUBE, tuple(atoms), ("O1", "H1", "H2"), (0, 2, 4), electrons=20,
+                masses=(("O", 15.999), ("H", 1.008)))
+
+
+class SettingsTest(unittest.TestCase):
+  def test_defaults_from_empty_getter(self):
+    s = from_params(lambda key, default: default)
+    self.assertEqual(s, CalculationSettings())
+
+  def test_strings_from_phil_are_parsed(self):
+    values = {"partition": "MBIS", "kpoints": "2,2,1", "threads": "8", "diagnostics": "True"}
+    s = from_params(lambda key, default: values.get(key, default))
+    self.assertEqual((s.partition, s.kpoints, s.threads, s.diagnostics), ("mbis", (2, 2, 1), 8, True))
+
+  def test_kpoints(self):
+    self.assertIsNone(parse_kpoints("Gamma"))
+    self.assertEqual(parse_kpoints("3"), (3, 3, 3))
+    with self.assertRaises(SettingsError):
+      parse_kpoints("2 2")
+
+  def test_invalid_values_are_reported_together(self):
+    with self.assertRaises(SettingsError) as ctx:
+      CalculationSettings(partition="iam", ecutwfc=40.0, ecutrho=100.0).validated()
+    self.assertIn("partition", str(ctx.exception))
+    self.assertIn("density cutoff", str(ctx.exception))
+
+class InputTest(unittest.TestCase):
+  def test_pw_input(self):
+    s = CalculationSettings(kpoints=(2, 2, 2), functional="rpbe")
+    text = qe_input.pw_input(water_pair(), {"O": "O.UPF", "H": "H.UPF"}, s, restart=True)
+    self.assertIn("nat = 6", text)
+    self.assertIn("ntyp = 2", text)
+    self.assertNotIn("nspin", text)
+    self.assertNotIn("tot_charge", text)
+    self.assertIn("startingpot = 'file'", text)
+    self.assertIn("pseudo_dir = './pseudo'", text)
+    self.assertIn("  2 2 2 0 0 0", text)
+    self.assertIn("input_dft = 'XC-000I-000I-117L-130L'", text)
+    species = text.split("ATOMIC_SPECIES\n")[1].splitlines()[:2]
+    self.assertEqual([l.split()[0] for l in species], ["O", "H"])
+    self.assertIn("15.99900", species[0])
+    positions = text.split("ATOMIC_POSITIONS crystal\n")[1].splitlines()[:6]
+    self.assertEqual(len(positions), 6)
+
+  def test_missing_pseudopotential(self):
+    with self.assertRaises(ValueError):
+      qe_input.pw_input(water_pair(), {"O": "O.UPF"}, CalculationSettings(), False)
+
+  def test_xharpy_input_maps_labels_to_representatives(self):
+    text = qe_input.xharpy_input(water_pair(), CalculationSettings(), "x.hkl", "w.tscb", "p.state",
+                                 {"O": "O.xae", "H": "H.xae"})
+    self.assertIn("scatterer_labels = 'O1 H1 H2'", text)
+    self.assertIn("scatterer_atom_indices = '1 3 5'", text)
+    self.assertIn("output_format = 'tscb'", text)
+    self.assertIn("partition_state_file = 'p.state'", text)
+    hirshfeld = qe_input.xharpy_input(water_pair(), CalculationSettings(partition="hirshfeld"),
+                                      "x.hkl", "w.tscb", "p.state", {"O": "O.xae", "H": "H.xae"})
+    self.assertNotIn("partition_state", hirshfeld)
+
+  def test_minimum_ecutrho(self):
+    # 10 A axis, |h| = 12 -> d = 0.83 A; G = 2 pi h / a in bohr^-1, ecutrho = G^2 Ry
+    need = qe_input.minimum_ecutrho(water_pair(), [(12, 0, 0), (-3, 4, 1)])
+    a_bohr = 10.0 / 0.529177210903
+    self.assertAlmostEqual(need, (2 * 3.141592653589793 * 12 / a_bohr) ** 2, places=6)
+
+  def test_hkl_text(self):
+    self.assertEqual(qe_input.hkl_text([(1, 0, 0), (-1, 2, 3)]), "   1    0    0\n  -1    2    3\n")
+
+
+UPF_HEADER = '<PP_HEADER element="%s" wfc_cutoff="%s" rho_cutoff="%s" functional="PBE"/>'
+SUGGESTED = {"O": (46.6, 323.0), "H": (35.2, 180.4)}
+
+
+class FakePseudos:
+  def __init__(self, folder):
+    self.folder = folder
+
+  def path(self, e, functional, family):
+    return os.path.join(self.folder, "%s.%s.%s.UPF" % (e, functional, family))
+
+  def companion(self, e, functional, family):
+    return self.path(e, functional, family)[:-4] + ".xae"
+
+  def ensure(self, elements, functional, family, on_output=None, should_stop=None):
+    paths = {}
+    for e in elements:
+      paths[e] = self.path(e, functional, family)
+      with open(paths[e], "w") as f:
+        f.write(UPF_HEADER % ((e,) + SUGGESTED[e]))
+      with open(self.companion(e, functional, family), "w") as f:
+        f.write("xae")
+    return paths
+
+
+class CalculationTest(unittest.TestCase):
+  def setUp(self):
+    self.tmp = tempfile.mkdtemp()
+    self.work = os.path.join(self.tmp, "work")
+    self.toolchain = binaries.Toolchain(self.tmp, "qe.exe", "ps.exe", "oncv.exe")
+    self.calls = []
+
+  def tearDown(self):
+    shutil.rmtree(self.tmp)
+
+  def fake_run(self, cmd, cwd, log_path, env=None, on_output=None, should_stop=None):
+    with open(os.path.join(cwd, "pw.in")) as f:
+      self.calls.append((cmd, cwd, env, f.read()))
+    with open(os.path.join(cwd, "xharpy.in")) as f:
+      self.xharpy_in = f.read()
+    os.makedirs(os.path.join(cwd, "qe_tmp", "xhqe.save"), exist_ok=True)
+    open(os.path.join(cwd, "qe_tmp", "xhqe.save", "data-file-schema.xml"), "w").close()
+    open(os.path.join(cwd, "water.tscb"), "wb").close()
+    open(log_path, "w").close()
+
+  def compute(self, cell=None, **settings):
+    return calculation.compute(cell or water_pair(), [(1, 0, 0), (-1, 0, 0)],
+                               CalculationSettings(**settings), self.toolchain,
+                               FakePseudos(self.tmp), self.work, "water")
+
+  def test_files_and_restart(self):
+    with mock.patch.object(process, "run", self.fake_run):
+      result = self.compute(threads=3)
+      self.compute(threads=3)
+    self.assertTrue(result.table.endswith("water.tscb"))
+    for name in ("pw.in", "xharpy.in", "xharpy.hkl", "pseudo/O.pbe.nc.UPF",
+                 "pseudo/O.pbe.nc.xae"):
+      self.assertTrue(os.path.isfile(os.path.join(self.work, name)), name)
+    first, second = self.calls
+    self.assertEqual(first[0], ["qe.exe", "-in", "pw.in"])
+    self.assertEqual(first[2], {"OMP_NUM_THREADS": "3"})
+    self.assertNotIn("startingpot", first[3])
+    self.assertIn("startingpot = 'file'", second[3])
+
+  def moved(self, shift_frac, element=None):
+    """water_pair with the first atom shifted along a (10 A axis) and optionally retyped."""
+    cell = water_pair()
+    first = cell.atoms[0]
+    atoms = (CellAtom(element or first.element, (first.frac[0] + shift_frac,) + first.frac[1:],
+                      first.asym_index),) + cell.atoms[1:]
+    return P1Cell(cell.cell_vectors, atoms, cell.labels, cell.representatives,
+                  cell.electrons, cell.masses)
+
+  def test_small_moves_restart_large_moves_do_not(self):
+    with mock.patch.object(process, "run", self.fake_run):
+      self.compute()
+      self.compute(cell=self.moved(0.01))     # 0.1 A, a typical HAR shift
+      self.compute(cell=self.moved(0.10))     # 1.0 A from the last cycle
+    self.assertIn("startingpot = 'file'", self.calls[1][3])
+    self.assertNotIn("startingpot", self.calls[2][3])
+
+  def test_retyped_atom_starts_cold(self):
+    with mock.patch.object(process, "run", self.fake_run):
+      self.compute()
+      self.compute(cell=self.moved(0.0, element="H"))
+    self.assertNotIn("startingpot", self.calls[1][3])
+
+  def test_failed_restart_is_repeated_from_scratch(self):
+    attempts = []
+
+    def fail_restarts(cmd, cwd, log_path, env=None, on_output=None, should_stop=None):
+      self.fake_run(cmd, cwd, log_path, env, on_output, should_stop)
+      attempts.append("startingpot" in self.calls[-1][3])
+      if attempts[-1]:
+        raise process.ProcessFailed(cmd, 1, log_path)
+
+    with mock.patch.object(process, "run", fail_restarts):
+      self.compute()
+      result = self.compute()
+    self.assertEqual(attempts, [False, True, False])
+    self.assertTrue(os.path.isfile(result.table))
+
+  def test_restart_verdict_reasons(self):
+    s = CalculationSettings()
+    base = calculation.snapshot(water_pair(), s)
+    self.assertIsNone(calculation.restart_verdict(base, base))
+    self.assertIn("no previous", calculation.restart_verdict(None, base))
+    other = calculation.snapshot(water_pair(), CalculationSettings(functional="pbe"))
+    self.assertIn("settings", calculation.restart_verdict(base, other))
+    far = calculation.snapshot(self.moved(0.05), s)
+    self.assertIn("moved by up to 0.50", calculation.restart_verdict(base, far))
+    # moving across the cell boundary is a lattice translation, not a move
+    wrapped = calculation.snapshot(self.moved(1.0), s)
+    self.assertIsNone(calculation.restart_verdict(base, wrapped))
+
+  def test_changed_cell_starts_cold(self):
+    with mock.patch.object(process, "run", self.fake_run):
+      self.compute()
+      bigger = water_pair()
+      bigger = P1Cell(((11.0, 0, 0), (0, 10.0, 0), (0, 0, 10.0)), bigger.atoms, bigger.labels,
+                      bigger.representatives, bigger.electrons, bigger.masses)
+      self.compute(cell=bigger)
+    self.assertNotIn("startingpot", self.calls[1][3])
+
+  def test_recommended_cutoffs_and_uspp_keys(self):
+    with mock.patch.object(process, "run", self.fake_run):
+      self.compute(functional="thfco", family="uspp")
+    pw = self.calls[0][3]
+    self.assertIn("ecutwfc = 4.7000000000d+01", pw)       # ceil(46.6), largest over O and H
+    self.assertIn("ecutrho = 3.2300000000d+02", pw)
+    self.assertIn("input_dft = 'XC-000I-000I-199L-000I'", pw)
+    self.assertIn("ae_reconstruction = 'matched'", self.xharpy_in)
+    self.assertIn("reconstruction_file(1) = './pseudo/O.pbe.uspp.xae'", self.xharpy_in)
+    self.assertIn("reconstruction_file(2) = './pseudo/H.pbe.uspp.xae'", self.xharpy_in)
+
+  def test_recommended_ecutrho_is_raised_for_high_resolution(self):
+    with mock.patch.object(process, "run", self.fake_run):
+      calculation.compute(water_pair(), [(60, 0, 0)], CalculationSettings(),
+                          self.toolchain, FakePseudos(self.tmp), self.work, "water")
+    need = qe_input.minimum_ecutrho(water_pair(), [(60, 0, 0)])
+    rho = float(self.calls[0][3].split("ecutrho = ")[1].split()[0].replace("d", "e"))
+    self.assertGreaterEqual(rho, need)
+
+  def test_low_manual_ecutrho_is_rejected_before_running(self):
+    with mock.patch.object(process, "run", self.fake_run):
+      with self.assertRaises(calculation.CalculationError):
+        calculation.compute(water_pair(), [(60, 0, 0)],
+                            CalculationSettings(recommended_cutoffs=False, ecutwfc=10, ecutrho=40),
+                            self.toolchain, FakePseudos(self.tmp), self.work, "water")
+    self.assertEqual(self.calls, [])
+
+  def test_wrong_resolved_functional_is_refused(self):
+    def run_with_wrong_xc(cmd, cwd, log_path, env=None, on_output=None, should_stop=None):
+      self.fake_run(cmd, cwd, log_path, env, on_output, should_stop)
+      with open(log_path, "w") as f:
+        f.write("Exchange-correlation= XC\n   (   0   0 101 130   0   0   0)\n")
+    with mock.patch.object(process, "run", run_with_wrong_xc):
+      with self.assertRaises(calculation.CalculationError):
+        self.compute(functional="olyp")
+
+  def test_odd_electron_count_is_refused(self):
+    odd = water_pair()
+    odd = P1Cell(odd.cell_vectors, odd.atoms, odd.labels, odd.representatives, 21, odd.masses)
+    with mock.patch.object(process, "run", self.fake_run):
+      with self.assertRaises(calculation.CalculationError):
+        self.compute(cell=odd)
+    self.assertEqual(self.calls, [])
+
+  def test_paw_writes_no_reconstruction_keys(self):
+    with mock.patch.object(process, "run", self.fake_run):
+      self.compute(family="paw")
+    self.assertNotIn("nonpaw_mode", self.xharpy_in)
+
+
+class FunctionalsTest(unittest.TestCase):
+  def test_best_first_and_default(self):
+    self.assertEqual(functionals.NAMES,
+                     ("r2scan", "thfco", "thfc", "th4", "hcth407", "rpbe", "pbemol", "olyp", "pbe"))
+    self.assertEqual((CalculationSettings().functional, CalculationSettings().family),
+                     ("r2scan", "nc"))
+    self.assertEqual(functionals.get("hcth407").label, "HCTH/407")
+
+  def test_input_dft(self):
+    self.assertIsNone(functionals.get("pbe").input_dft)
+    # the campaign runner's exact strings and expected QE index tuples
+    self.assertEqual(functionals.get("olyp").input_dft, "XC-000I-000I-110L-131L")
+    self.assertEqual(functionals.get("olyp").xc_ids, (0, 0, 110, 131, 0, 0, 0))
+    self.assertEqual(functionals.get("thfc").input_dft, "XC-000I-000I-197L-000I")
+    self.assertEqual(functionals.get("thfc").xc_ids, (0, 0, 0, 197, 0, 0, 0))
+
+  def test_r2scan_is_meta_gga_on_nc_only(self):
+    f = functionals.get("r2scan")
+    self.assertEqual(f.input_dft, "XC-000I-000I-000I-000I-497L-498L")
+    self.assertEqual(f.xc_ids, (0, 0, 0, 0, 0, 497, 498))
+    CalculationSettings(functional="r2scan", family="nc").validated()
+    with self.assertRaises(SettingsError):
+      CalculationSettings(functional="r2scan", family="uspp").validated()
+    CalculationSettings(functional="hcth407", family="nc").validated()
+
+  def test_oncv_log_cutoffs(self):
+    tmp = tempfile.mkdtemp()
+    try:
+      upf = os.path.join(tmp, "O.pbe.nc.recommended.UPF")
+      open(upf, "w").close()
+      table = ("    Energy error per electron        Cutoff\n"
+               "         Ha          eV             Ha\n"
+               "         0.01000     0.27211       12.43\n"
+               "         0.00100     0.02721       21.72\n"
+               "         0.00010     0.00272       %s\n"
+               "         0.00001     0.00027       32.43\n\n")
+      with open(upf[:-4] + ".oncv.log", "w") as f:
+        f.write(table % "27.78" + table % "36.31")
+      wfc, rho = pseudo.suggested_cutoffs(upf)
+      self.assertAlmostEqual(wfc, 72.62)
+      self.assertAlmostEqual(rho, 4 * 72.62)
+    finally:
+      shutil.rmtree(tmp)
+
+  def test_resolved_ids_from_qe_log(self):
+    log = ("     Exchange-correlation= XC-000I-000I-164L-000I\n"
+           "                           (   0   0   0 164   0   0   0)\n")
+    self.assertEqual(functionals.resolved_xc_ids(log), (0, 0, 0, 164, 0, 0, 0))
+    self.assertIsNone(functionals.resolved_xc_ids("no functional line"))
+
+  def test_upf_cutoffs(self):
+    tmp = tempfile.mkdtemp()
+    try:
+      paths = []
+      for e, (w, r) in SUGGESTED.items():
+        paths.append(os.path.join(tmp, e + ".UPF"))
+        with open(paths[-1], "w") as f:
+          f.write(UPF_HEADER % (e, w, r))
+      self.assertEqual(pseudo.recommended_cutoffs(paths), (47.0, 323.0))
+      with open(paths[0], "w") as f:
+        f.write("Suggested minimum cutoff for wavefunctions:  50. Ry\n"
+                "Suggested minimum cutoff for charge density: 400. Ry\n")
+      self.assertEqual(pseudo.suggested_cutoffs(paths[0]), (50.0, 400.0))
+    finally:
+      shutil.rmtree(tmp)
+
+
+class BinariesTest(unittest.TestCase):
+  def setUp(self):
+    self.tmp = tempfile.mkdtemp()
+
+  def tearDown(self):
+    shutil.rmtree(self.tmp)
+
+  def make_zip(self, top="xharpy-qe-0.1.0-abc-windows-x86_64", extra=None):
+    path = os.path.join(self.tmp, top + ".zip")
+    ext = ".exe" if sys.platform == "win32" else ""
+    with zipfile.ZipFile(path, "w") as z:
+      for name in binaries.EXECUTABLES:
+        z.writestr("%s/bin/%s%s" % (top, name, ext), "x")
+      z.writestr(top + "/README.md", "readme")
+      for name in extra or ():
+        z.writestr(name, "x")
+    return path
+
+  def test_unpack_activate_find(self):
+    root = os.path.join(self.tmp, "install")
+    archive = self.make_zip()
+    found = binaries.unpack(archive, root, binaries.sha256_of(archive))
+    self.assertEqual(found.name, "xharpy-qe-0.1.0-abc-windows-x86_64")
+    self.assertEqual(binaries.find_toolchain(root), found)
+    self.assertEqual(binaries.toolchain_at(os.path.join(found.root, "bin")), found)
+
+  def test_bad_checksum(self):
+    with self.assertRaises(binaries.InstallError):
+      binaries.unpack(self.make_zip(), os.path.join(self.tmp, "i"), "0" * 64)
+
+  def test_path_traversal_is_rejected(self):
+    with self.assertRaises(binaries.InstallError):
+      binaries.unpack(self.make_zip(extra=["../evil.txt"]), os.path.join(self.tmp, "i"))
+    self.assertFalse(os.path.exists(os.path.join(self.tmp, "evil.txt")))
+
+  def test_not_a_package(self):
+    path = os.path.join(self.tmp, "other.zip")
+    with zipfile.ZipFile(path, "w") as z:
+      z.writestr("something/file.txt", "x")
+    with self.assertRaises(binaries.InstallError):
+      binaries.unpack(path, os.path.join(self.tmp, "i"))
+
+
+class ProcessTest(unittest.TestCase):
+  def test_output_streaming_and_failure(self):
+    tmp = tempfile.mkdtemp()
+    try:
+      seen = []
+      process.run([sys.executable, "-c", "print('hello')"], cwd=tmp,
+                  log_path=os.path.join(tmp, "log"), on_output=seen.append, poll_interval=0.05)
+      self.assertIn("hello", "".join(seen))
+      with self.assertRaises(process.ProcessFailed):
+        process.run([sys.executable, "-c", "raise SystemExit(3)"], cwd=tmp,
+                    log_path=os.path.join(tmp, "log2"), poll_interval=0.05)
+      with self.assertRaises(process.Cancelled):
+        process.run([sys.executable, "-c", "import time; time.sleep(30)"], cwd=tmp,
+                    log_path=os.path.join(tmp, "log3"), should_stop=lambda: True,
+                    poll_interval=0.05)
+    finally:
+      shutil.rmtree(tmp, ignore_errors=True)
+
+
+class PhilTest(unittest.TestCase):
+  def test_parses_with_libtbx(self):
+    sources = os.environ.get("OLEX2_CCTBX_SOURCES", r"D:/olex2-xh-qe/cctbx/cctbx_sources")
+    if not os.path.isdir(sources):
+      self.skipTest("no cctbx sources; set OLEX2_CCTBX_SOURCES")
+    sys.path.insert(0, sources)
+    try:
+      from libtbx import phil
+    except ImportError:
+      self.skipTest("libtbx not importable")
+    finally:
+      sys.path.remove(sources)
+    path = os.path.join(os.path.dirname(__file__), "..", "plugin-XHARPyQE", "xharpyqe.phil")
+    with open(path) as f:
+      scope = phil.parse(f.read())
+    params = scope.extract()
+    self.assertEqual(params.snum.xharpyqe.functional, CalculationSettings().functional)
+    self.assertEqual(params.snum.xharpyqe.family, CalculationSettings().family)
+    undocumented = [d.full_path() for d in scope.all_definitions() if not d.object.help]
+    self.assertEqual(undocumented, [])
+
+
+class RefineDetailsTest(unittest.TestCase):
+  def setUp(self):
+    self.tmp = tempfile.mkdtemp()
+    self.table = os.path.join(self.tmp, "x.tscb")
+    with open(self.table, "wb") as f:
+      f.write(b"table computed by XHARPy-QE")
+
+  def tearDown(self):
+    shutil.rmtree(self.tmp)
+
+  def details(self, **settings):
+    record = refine_details.record(CalculationSettings(**settings), "xharpy-qe-0.1.0",
+                                   datetime.datetime(2026, 10, 21, 15, 0), self.table)
+    path = self.table + ".xhqe.json"   # through the file, as the CIF writer reads it
+    refine_details.save(path, record)
+    return refine_details.text(refine_details.load(path))
+
+  def test_record_does_not_describe_a_table_rewritten_by_another_source(self):
+    self.details()
+    data = refine_details.load(self.table + ".xhqe.json")
+    self.assertTrue(refine_details.describes(data, self.table))
+    with open(self.table, "wb") as f:
+      f.write(b"table written later by NoSpherA2 itself")
+    self.assertFalse(refine_details.describes(data, self.table))
+
+  def test_cif_text_field_describes_the_run(self):
+    text = self.details(functional="hcth407", family="uspp", ecutwfc=47.0, ecutrho=323.0,
+                        partition="mbis", kpoints=(2, 2, 1))
+    self.assertTrue(text.startswith(";\n") and text.endswith("\n;\n"))
+    for expected in ("XHARPy-QE xharpy-qe-0.1.0", "FUNCTIONAL:       HCTH/407",
+                     "Ultrasoft pseudopotentials, PSLibrary", "47 Ry (wavefunction), 323 Ry (density)",
+                     "Monkhorst-Pack grid 2 x 2 x 1", "PARTITIONING:     MBIS",
+                     "Boese and N. C. Handy", "Verstraelen", "Dal Corso", "Lehtola",
+                     "IUCrJ 9, 286-297 (2022). doi:10.1107/S2052252522001385"):
+      self.assertIn(expected, text)
+    self.assertNotIn("\n;", text[2:-3])   # no premature end of the text field
+
+  def test_pbe_needs_no_libxc_citation(self):
+    self.assertNotIn("Lehtola", self.details(functional="pbe", family="paw", ecutwfc=40.0))
+
+  def test_cif_text_is_ascii(self):
+    for family in ("nc", "uspp", "paw"):
+      self.details(functional="pbe" if family != "nc" else "r2scan", family=family).encode("ascii")
+
+  def report(self, **settings):
+    record = refine_details.record(CalculationSettings(**settings), "xharpy-qe-0.1.0",
+                                   datetime.datetime(2026, 10, 21, 15, 0), self.table)
+    return refine_details.report(record, "epoxide")
+
+  def test_report_cites_every_reference_and_lists_every_citation(self):
+    import re
+    for settings in (dict(), dict(functional="pbe", family="paw", partition="hirshfeld"),
+                     dict(functional="olyp", family="uspp", partition="mbis", kpoints=(2, 2, 1))):
+      text = self.report(ecutwfc=40.0, ecutrho=200.0, **settings)
+      methods = " ".join(text.split("METHODS")[1].split("REFERENCES")[0].split())
+      references = text.split("REFERENCES")[1].split("BIBTEX")[0]
+      bib = text.split("BIBTEX")[1]
+      cited = {k.strip() for group in re.findall(r"\[([A-Za-z0-9, ]+)\]", methods)
+               for k in group.split(",")}
+      listed = set(re.findall(r"^\[([A-Za-z0-9]+)\]", references, re.M))
+      bib_keys = set(re.findall(r"@article\{([A-Za-z0-9]+),", bib))
+      self.assertEqual(cited, listed, settings)
+      self.assertEqual(listed, bib_keys, settings)
+      self.assertEqual(bib.count("{"), bib.count("}"))
+    self.assertIn("Quantum ESPRESSO [Giannozzi2009, Giannozzi2017]", methods)
+
+  def test_report_describes_the_options(self):
+    text = self.report(functional="olyp", family="uspp", partition="mbis", kpoints=(2, 2, 1),
+                       ecutwfc=47.0, ecutrho=323.0)
+    for expected in ("OLYP functional", "Libxc", "ultrasoft pseudopotentials generated from "
+                     "PSLibrary", "47 Ry for the", "2 x 2 x 1 Monkhorst-Pack",
+                     "minimal basis iterative stockholder", "Handy and A. J. Cohen",
+                     "C. Lee, W. Yang and R. G. Parr", "@article{Lee1988"):
+      self.assertIn(expected, " ".join(text.split()))
+
+
+class CitationDataTest(unittest.TestCase):
+  def test_every_reference_is_complete(self):
+    from xhqe import citations
+    for key, d in citations.DATA.items():
+      for field in ("authors", "title", "journal", "abbrev", "volume", "pages", "year", "doi"):
+        self.assertTrue(d[field], (key, field))
+      self.assertTrue(d["doi"].startswith("10."), key)
+    self.assertEqual(citations.plain("hirshfeld"),
+                     "F. L. Hirshfeld, Theor. Chim. Acta 44, 129–138 (1977). doi:10.1007/BF00549096")
+
+  def test_every_functional_reference_exists(self):
+    from xhqe import citations
+    for f in functionals.CATALOGUE:
+      self.assertTrue(f.references, f.name)
+      for key in f.references:
+        self.assertIn(key, citations.DATA)
+
+
+class FamilyTest(unittest.TestCase):
+  def test_functional_list_follows_the_pseudopotentials(self):
+    self.assertEqual(functionals.for_family("nc")[0].name, "r2scan")
+    self.assertNotIn("r2scan", [f.name for f in functionals.for_family("uspp")])
+    self.assertEqual(functionals.compatible("r2scan", "uspp"), "thfco")
+    self.assertEqual(functionals.compatible("hcth407", "paw"), "hcth407")
+
+  def test_description_uses_gui_names(self):
+    text = "\n".join(settings.describe(CalculationSettings(family="uspp", functional="hcth407")))
+    self.assertIn("Atomic datasets: Ultrasoft", text)
+    self.assertIn("Functional: HCTH/407", text)
+    self.assertIn("Partition: Fixed-core EMBIS", text)
+
+
+if __name__ == "__main__":
+  unittest.main()

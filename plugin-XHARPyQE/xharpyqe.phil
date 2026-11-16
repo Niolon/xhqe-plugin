@@ -1,0 +1,56 @@
+snum{
+  xharpyqe{
+    partition = embis_fixed_core
+      .type = str
+      .help = "Partitioning of the crystal density: embis_fixed_core (Fixed-core EMBIS), mbis (MBIS), embis (EMBIS) or hirshfeld (Hirshfeld)"
+    functional = r2scan
+      .type = str
+      .help = "SCF functional, best first in the functional benchmark: r2scan (R2SCAN, norm-conserving only), thfco (TH-FCO), thfc (TH-FC), th4 (TH4), hcth407 (HCTH/407), rpbe (RPBE), pbemol (PBEmol), olyp (OLYP), pbe (PBE)"
+    family = nc
+      .type = str
+      .help = "Atomic datasets, generated with PBE: uspp (Ultrasoft pseudopotentials, PSLibrary) or nc (Norm-conserving pseudopotentials, ONCV), both with a matched all-electron reconstruction, or paw (PAW datasets)"
+    accuracy_mode = work
+      .type = str
+      .help = "Convergence of the MBIS/EMBIS fit: test (quick checks), work (refinement cycles) or publish (final cycles)"
+    recommended_cutoffs = True
+      .type = bool
+      .help = "Use the largest cutoffs suggested by the atomic datasets instead of ecutwfc and ecutrho"
+    ecutwfc = 40
+      .type = float
+      .help = "Wavefunction cutoff in Ry, used when recommended_cutoffs is off"
+    ecutrho = 200
+      .type = float
+      .help = "Density cutoff in Ry, used when recommended_cutoffs is off; at least 4 x ecutwfc"
+    kpoints = gamma
+      .type = str
+      .help = "k-point sampling: gamma (Gamma point only) or a Monkhorst-Pack grid such as 2 2 1"
+    conv_thr = 1e-8
+      .type = float
+      .help = "SCF convergence threshold in Ry"
+    mixing_beta = 0.4
+      .type = float
+      .help = "SCF density mixing factor"
+    threads = 4
+      .type = int
+      .help = "OpenMP threads used by xharpy-qe.x"
+    diagnostics = False
+      .type = bool
+      .help = "Write partition diagnostics and timings to the XHARPy-QE log"
+    d_min_margin = 0.02
+      .type = float
+      .help = "Fraction by which the table extends beyond the resolution of the data"
+  }
+}
+user{
+  xharpyqe{
+    package_dir = ""
+      .type = str
+      .help = "Folder of an unpacked XHARPy-QE release to use instead of the installed one"
+    pseudo_dir = ""
+      .type = str
+      .help = "Folder for the generated atomic datasets; blank uses the Olex2 data folder"
+    release_repo = "Niolon/xharpy-qe"
+      .type = str
+      .help = "GitHub repository that publishes the XHARPy-QE release packages"
+  }
+}

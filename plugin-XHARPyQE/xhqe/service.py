@@ -1,0 +1,147 @@
+"""The plugin's use cases, bound to Olex2 parameters and folders.
+
+Parameters live in snum.xharpyqe (per structure) and user.xharpyqe (per
+user); see xharpyqe.phil. Nothing here knows about NoSpherA2.
+"""
+from __future__ import annotations
+
+import datetime
+import os
+import shutil
+import sys
+from typing import Optional
+
+from olexFunctions import OV
+
+from . import binaries, calculation, olex_model, refine_details, settings as settings_mod
+from .pseudo import PseudoLibrary, PseudoError
+
+
+def refine_details_path(table: str) -> str:
+  """The record that describes how a table was computed, for the CIF."""
+  return table + ".xhqe.json"
+
+KNOWN_ERRORS = (settings_mod.SettingsError, olex_model.StructureError,
+                calculation.CalculationError, PseudoError, binaries.InstallError)
+
+
+def _print(text: str) -> None:
+  sys.stdout.write(text)
+  try:
+    sys.stdout.flush()
+  except Exception:
+    pass
+
+
+def _should_stop() -> bool:
+  return bool(OV.GetVar("stop_current_process", False))
+
+
+class Service:
+  def __init__(self):
+    self.data_root = os.path.join(OV.DataDir(), "XHARPyQE")
+    self.install_root = os.path.join(self.data_root, "xharpy-qe")
+
+  # -- configuration ---------------------------------------------------------
+
+  def settings(self) -> settings_mod.CalculationSettings:
+    return settings_mod.from_params(lambda key, default: OV.GetParam("snum.xharpyqe." + key, default))
+
+  def toolchain(self):
+    override = str(OV.GetParam("user.xharpyqe.package_dir", "") or "").strip()
+    return binaries.find_toolchain(self.install_root, override)
+
+  def pseudo_library(self, toolchain) -> PseudoLibrary:
+    root = str(OV.GetParam("user.xharpyqe.pseudo_dir", "") or "").strip()
+    return PseudoLibrary(root or os.path.join(self.data_root, "pseudo"),
+                         {"nc": toolchain.oncvpsp, "uspp": toolchain.pslibrary,
+                          "paw": toolchain.pslibrary})
+
+  def is_installed(self) -> bool:
+    return self.toolchain() is not None
+
+  # -- use cases -------------------------------------------------------------
+
+  def compute_table(self) -> str:
+    """Compute <name>.tscb for the loaded structure; return its path in the structure folder."""
+    toolchain = self.toolchain()
+    if toolchain is None:
+      raise binaries.InstallError("XHARPy-QE executables are not installed; run spy.XHARPyQE.install()")
+    settings = self.settings()
+    cell, reflections = olex_model.current_structure(settings.d_min_margin)
+    name = OV.FileName()
+    work_dir = os.path.join(OV.FilePath(), "olex2", "XHARPyQE")
+    result = calculation.compute(cell, reflections, settings, toolchain,
+                                 self.pseudo_library(toolchain), work_dir, name,
+                                 on_output=_print, should_stop=_should_stop)
+    target = os.path.join(OV.FilePath(), os.path.basename(result.table))
+    shutil.copyfile(result.table, target)
+    if os.path.isfile(result.metadata):
+      shutil.copyfile(result.metadata, target + ".model.json")
+    run = refine_details.record(result.settings, toolchain.name, datetime.datetime.now(), target)
+    refine_details.save(refine_details_path(target), run)
+    report = os.path.join(OV.FilePath(), "%s_XHARPy-QE_citations.txt" % name)
+    with open(report, "w", encoding="utf-8") as f:
+      f.write(refine_details.report(run, name))
+    _print("XHARPy-QE: wrote %s\n" % target)
+    _print("XHARPy-QE: methods text and references (plain text and BibTeX) for this "
+           "calculation: %s\n" % report)
+    return target
+
+  def refine_details(self, table: str) -> Optional[str]:
+    """_olex2_refine_details text for a table this plugin computed, else None."""
+    path = refine_details_path(table)
+    if not os.path.isfile(path):
+      return None
+    data = refine_details.load(path)
+    if not refine_details.describes(data, table):
+      return None   # the table was rewritten by another source since
+    return refine_details.text(data)
+
+  def install(self, source: str = "") -> str:
+    """Install from a release package (.zip/.tar.gz), an unpacked package folder,
+    or, without `source`, the latest GitHub release."""
+    source = source.strip().strip('"')
+    if not source:
+      repo = str(OV.GetParam("user.xharpyqe.release_repo", "Niolon/xharpy-qe"))
+      _print("Downloading the latest XHARPy-QE release from github.com/%s ...\n" % repo)
+      found = binaries.install_latest(repo, self.install_root, _progress())
+    elif os.path.isdir(source):
+      package = binaries.toolchain_at(source)
+      if package is None:
+        raise binaries.InstallError("No XHARPy-QE package in " + source)
+      target = os.path.join(self.install_root, package.name)
+      if os.path.abspath(package.root) != os.path.abspath(target):
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.copytree(package.root, target)
+      found = binaries.activate(self.install_root, target)
+    else:
+      found = binaries.unpack(source, self.install_root)
+    _print("XHARPy-QE %s installed in %s\n" % (found.name, found.root))
+    return found.root
+
+  def status(self) -> str:
+    toolchain = self.toolchain()
+    lines = ["XHARPy-QE plugin data: " + self.data_root]
+    if toolchain is None:
+      lines.append("Executables: not installed; run spy.XHARPyQE.install()")
+    else:
+      lines.append("Executables: %s (%s)" % (toolchain.name, toolchain.root))
+      lines.append("Atomic datasets: " + self.pseudo_library(toolchain).root)
+    try:
+      lines += ["Settings:"] + ["  " + line for line in settings_mod.describe(self.settings())]
+    except settings_mod.SettingsError as e:
+      lines.append("Settings: invalid (%s)" % e)
+    return "\n".join(lines)
+
+
+def _progress():
+  state = {"last": -1}
+
+  def report(done: int, total: int) -> None:
+    if total:
+      pct = int(100 * done / total) // 10 * 10
+      if pct != state["last"]:
+        state["last"] = pct
+        _print("  %d%%\n" % pct)
+  return report
