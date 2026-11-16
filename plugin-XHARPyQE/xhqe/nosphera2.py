@@ -39,6 +39,74 @@ def _register(function, name: str) -> None:
   OV.registerFunction(function, False, NAMESPACE)
 
 
+def _archive_previous():
+  """Move the previous run's files (table, .wfnlog, wavefunction) into
+  olex2/NoSpherA2_history, as NoSpherA2's own launch does before every
+  calculation. The wrapper bypasses that launch: without this an ORCA table
+  was simply overwritten by the XHARPy-QE one (2026-11-16) and its .gbw and
+  .wfnlog were left beside the new table. Returns the history folder or None."""
+  if str(OV.GetParam("snum.NoSpherA2.no_backup", False)).lower() in ("true", "1"):
+    return None
+  try:
+    import nsa2_runs   # NoSpherA2/NSA2Folder, on sys.path once NoSpherA2 is imported
+  except ImportError as e:
+    print("XHARPy-QE: the previous NoSpherA2 run could not be archived (%s); "
+          "it will be overwritten" % e)
+    return None
+  return nsa2_runs.archive_top(OV.FilePath(), OV.FileName())
+
+
+def _restore_previous(folder) -> None:
+  """After a failed calculation: the archived run back in place (copies; the
+  history keeps its record), as NoSpherA2 does when a run fails."""
+  if not folder:
+    return
+  import os
+  import shutil
+  import nsa2_runs
+  name = OV.FileName()
+  for f in os.listdir(folder):
+    if nsa2_runs.belongs(f, name):
+      dst = os.path.join(OV.FilePath(), f)
+      if not os.path.exists(dst):
+        shutil.copy2(os.path.join(folder, f), dst)
+
+
+def _adopt(service, table: str) -> None:
+  """Hand a freshly computed table to NoSpherA2 the way its own generators do:
+  NSA2_ header lines (source, origin, date, model fingerprint and the
+  XHARPy-QE settings) written into the table, then nsa2_adopt_tsc_file for
+  the stored hash and origin. Without the header, NoSpherA2's runs block, the
+  calculation log and the CIF only see a table of unknown origin."""
+  import os
+  from . import refine_details
+  from .service import refine_details_path
+  name = os.path.basename(table)
+  data = service.table_record(table)
+  origin = SOURCE + (" %s" % data["package"] if data else "")
+  try:
+    from utilities import nsa2_model_fingerprint, nsa2_adopt_tsc_file
+    from tsc_scatterer_resync import write_header_lines
+  except ImportError as e:
+    print("XHARPy-QE: NoSpherA2 does not take the table's origin (%s)" % e)
+    OV.SetParam("snum.NoSpherA2.file", name)
+    return
+  lines = ["NSA2_source: %s" % SOURCE, "NSA2_origin: %s" % origin,
+           "NSA2_date: %s" % (data or {}).get("date", "").replace(" ", "_")]
+  lines += ["NSA2_%s: %s" % (k, v) for k, v in nsa2_model_fingerprint().items()
+            if v is not None and str(v).strip()]
+  if data:
+    lines += refine_details.header_lines(data)
+  try:
+    write_header_lines(table, lines)
+    if data:
+      refine_details.save(refine_details_path(table), refine_details.rehash(data, table))
+  except (IOError, OSError) as e:
+    print("XHARPy-QE: could not record the settings in %s (%s)" % (name, e))
+  # the labels are XHARPy-QE's own and already match the model
+  nsa2_adopt_tsc_file(name, origin=origin, normalise=False)
+
+
 def _patch(module, service) -> None:
   instance = module.NoSpherA2_instance
   if getattr(instance, "_xhqe_attached", False):
@@ -55,13 +123,18 @@ def _patch(module, service) -> None:
     if _selected() != SOURCE:
       return original_launch(*args, **kwds)
     OV.SetVar("NoSpherA2-Error", "None")
+    archived = _archive_previous()
     try:
       table = service.compute_table()
     except KNOWN_ERRORS as e:
+      _restore_previous(archived)
       print("XHARPy-QE: %s" % e)
       OV.SetVar("NoSpherA2-Error", "XHARPy-QE: %s" % e)
       return False
-    OV.SetParam("snum.NoSpherA2.file", table.replace("\\", "/").split("/")[-1])
+    except Exception:
+      _restore_previous(archived)
+      raise
+    _adopt(service, table)
     return True
 
   def get_sources_string(*args, **kwds):
