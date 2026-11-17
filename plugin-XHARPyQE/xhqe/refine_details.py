@@ -48,6 +48,57 @@ def record(settings: CalculationSettings, package: str, when: datetime.datetime,
   """What the CIF needs to know about one table calculation (settings as used)."""
   return {
     "table_sha256": _sha256(table),
+    **fields(settings, package, when),
+  }
+
+
+def rehash(data: dict, table: str) -> dict:
+  """The record for a table rewritten since (its header extended)."""
+  return dict(data, table_sha256=_sha256(table))
+
+
+# The same record in the table's own header, as NSA2_XHARPY.<key>: value lines,
+# so that a table copied away from its record (NoSpherA2's history, the runs
+# block) still says how it was made.
+HEADER_PREFIX = "NSA2_XHARPY."
+_HEADER_KEYS = ("package", "date", "functional", "family", "ecutwfc", "ecutrho",
+                "kpoints", "partition", "accuracy_mode")
+
+
+def header_lines(data: dict) -> List[str]:
+  out = []
+  for key in _HEADER_KEYS:
+    value = data.get(key)
+    if key == "kpoints":
+      value = " ".join(str(k) for k in value) if value else "gamma"
+    if value is not None and str(value).strip():
+      out.append("%s%s: %s" % (HEADER_PREFIX, key, value))
+  return out
+
+
+def from_header(header: dict) -> dict:
+  """The record from a table header ({KEY: value}, keys upper-cased as the
+  header readers return them); {} when the table carries none."""
+  prefix = HEADER_PREFIX.upper()
+  found = dict((k[len(prefix):].lower(), v) for k, v in header.items()
+               if k.upper().startswith(prefix))
+  if not found.get("functional"):
+    return {}
+  data = dict(found)
+  for key in ("ecutwfc", "ecutrho"):
+    try:
+      data[key] = float(found.get(key, 0))
+    except ValueError:
+      data[key] = 0.0
+  k = str(found.get("kpoints", "gamma")).split()
+  data["kpoints"] = [int(x) for x in k] if k and k[0].isdigit() else None
+  data.setdefault("package", "?")
+  data.setdefault("date", "?")
+  return data
+
+
+def fields(settings: CalculationSettings, package: str, when: datetime.datetime) -> dict:
+  return {
     "package": package,
     "date": when.strftime("%Y-%m-%d %H:%M:%S"),
     "functional": settings.functional,

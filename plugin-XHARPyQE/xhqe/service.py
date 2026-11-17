@@ -88,15 +88,27 @@ class Service:
            "calculation: %s\n" % report)
     return target
 
+  def table_record(self, table: str) -> Optional[dict]:
+    """How a table was computed, if this plugin computed it: from the record
+    beside it while that still describes it, else from the table's own header
+    (a table switched back from NoSpherA2's history has no record beside it)."""
+    path = refine_details_path(table)
+    if os.path.isfile(path):
+      data = refine_details.load(path)
+      if refine_details.describes(data, table):
+        return data
+    if not os.path.isfile(table):
+      return None
+    try:
+      from tsc_scatterer_resync import read_header_lines
+    except ImportError:
+      return None   # an older Olex2 without the header reader: the record only
+    return refine_details.from_header(read_header_lines(table)) or None
+
   def refine_details(self, table: str) -> Optional[str]:
     """_olex2_refine_details text for a table this plugin computed, else None."""
-    path = refine_details_path(table)
-    if not os.path.isfile(path):
-      return None
-    data = refine_details.load(path)
-    if not refine_details.describes(data, table):
-      return None   # the table was rewritten by another source since
-    return refine_details.text(data)
+    data = self.table_record(table)
+    return refine_details.text(data) if data else None
 
   def install(self, source: str = "") -> str:
     """Install from a release package (.zip/.tar.gz), an unpacked package folder,

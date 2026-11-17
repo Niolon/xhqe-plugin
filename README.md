@@ -73,6 +73,13 @@ python install.py --olex2 D:\olex2 [--package <zip or folder> --data-dir <Olex2 
    little (same atoms and element types, same cell, no atom moved by more than
    0.3 Å); otherwise it starts from scratch and the console says why.
 
+Like NoSpherA2's own sources, a calculation first moves the previous run's
+files (table, `.wfnlog`, wavefunction) into `olex2/NoSpherA2_history`, and puts
+them back if it fails. The table records its settings in its header
+(`NSA2_source`, `NSA2_origin`, the model fingerprint and `NSA2_XHARPY.*`), so
+NoSpherA2's runs history, the calculation log and the CIF still know how a table
+was made after it has been archived and switched back.
+
 `spy.XHARPyQE.tsc()` computes a table once without refining;
 `spy.XHARPyQE.status()` shows the installation and the current settings.
 
@@ -122,7 +129,8 @@ plugin-XHARPyQE/
     calculation.py      one table computation, restarts between cycles
     olex_model.py       structure -> P1 cell via cctbx (Olex2 only)
     service.py          use cases bound to Olex2 parameters
-    nosphera2.py        the NoSpherA2 bridge (wraps four entry points)
+    nosphera2.py        the NoSpherA2 bridge (wraps five entry points; archives
+                        the previous run, writes the table header)
     gui.py              settings block shown inside NoSpherA2
     commands.py         spy.XHARPyQE.* commands
 tests/                  python -m unittest discover -s tests

@@ -12,13 +12,19 @@ NAMESPACE = "XHARPyQE"
 def register(service: Service) -> None:
   def tsc():
     """Compute <name>.tscb for the loaded structure and select it in NoSpherA2."""
+    from .nosphera2 import _adopt, _archive_previous, _restore_previous
+    archived = _archive_previous()
     try:
       table = service.compute_table()
     except KNOWN_ERRORS as e:
+      _restore_previous(archived)
       print("XHARPy-QE: %s" % e)
       return
+    except Exception:
+      _restore_previous(archived)
+      raise
+    _adopt(service, table)
     OV.SetParam("snum.NoSpherA2.source", "  " + table.replace("\\", "/").split("/")[-1])
-    OV.SetParam("snum.NoSpherA2.file", table.replace("\\", "/").split("/")[-1])
 
   def install(source=""):
     """Install executables: no argument = latest GitHub release; or a .zip / unpacked folder."""

@@ -447,6 +447,38 @@ class RefineDetailsTest(unittest.TestCase):
       f.write(b"table written later by NoSpherA2 itself")
     self.assertFalse(refine_details.describes(data, self.table))
 
+  def test_header_lines_carry_the_record(self):
+    # the table's own header describes it once it is away from its .xhqe.json
+    # (NoSpherA2's history); the header readers return the keys upper-cased
+    record = refine_details.record(
+      CalculationSettings(functional="hcth407", family="uspp", ecutwfc=47.0, ecutrho=323.0,
+                          partition="mbis", kpoints=(2, 2, 1)),
+      "xharpy-qe-0.1.0", datetime.datetime(2026, 10, 21, 15, 0), self.table)
+    lines = refine_details.header_lines(record)
+    self.assertTrue(all(l.startswith("NSA2_XHARPY.") for l in lines))
+    header = dict((k.strip().upper(), v.strip()) for k, v in (l.split(":", 1) for l in lines))
+    back = refine_details.from_header(header)
+    for key in ("package", "date", "functional", "family", "ecutwfc", "ecutrho",
+                "kpoints", "partition", "accuracy_mode"):
+      self.assertEqual(back[key], record[key], key)
+    self.assertEqual(refine_details.text(back), refine_details.text(record))
+
+  def test_header_gamma_point_and_no_header(self):
+    record = refine_details.fields(CalculationSettings(), "p", datetime.datetime(2026, 1, 1))
+    header = dict((k.upper(), v.strip()) for k, v in
+                  (l.split(":", 1) for l in refine_details.header_lines(record)))
+    self.assertEqual(header["NSA2_XHARPY.KPOINTS"], "gamma")
+    self.assertIsNone(refine_details.from_header(header)["kpoints"])
+    self.assertEqual(refine_details.from_header({"NSA2_SOURCE": "ORCA 6.1"}), {})
+
+  def test_rehash_after_the_header_was_written(self):
+    record = refine_details.record(CalculationSettings(), "p", datetime.datetime(2026, 1, 1),
+                                   self.table)
+    with open(self.table, "ab") as f:
+      f.write(b" + header")
+    self.assertFalse(refine_details.describes(record, self.table))
+    self.assertTrue(refine_details.describes(refine_details.rehash(record, self.table), self.table))
+
   def test_cif_text_field_describes_the_run(self):
     text = self.details(functional="hcth407", family="uspp", ecutwfc=47.0, ecutrho=323.0,
                         partition="mbis", kpoints=(2, 2, 1))
