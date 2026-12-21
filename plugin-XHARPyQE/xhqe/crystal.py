@@ -27,6 +27,7 @@ class P1Cell:
   representatives: Tuple[int, ...]  # zero-based index into atoms, one per label
   electrons: int                    # of the neutral cell
   masses: Tuple[Tuple[str, float], ...] = ()
+  u_iso: Tuple[float, ...] = ()     # A^2, one per label (U_iso or U_eq); empty if unknown
 
   @property
   def elements(self) -> List[str]:

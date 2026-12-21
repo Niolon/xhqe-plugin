@@ -12,4 +12,4 @@ Layers, from the bottom up:
 Only the last four may import olex, olx or olexFunctions.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

@@ -265,6 +265,40 @@ class CalculationTest(unittest.TestCase):
         self.compute(cell=odd)
     self.assertEqual(self.calls, [])
 
+  def _qe_exe(self, content: bytes):
+    path = os.path.join(self.tmp, "xharpy-qe.x")
+    with open(path, "wb") as f:
+      f.write(content)
+    self.toolchain = binaries.Toolchain(self.tmp, path, "ps.exe", "oncv.exe")
+
+  def test_dsds_is_refused_by_executables_that_predate_it(self):
+    self._qe_exe(b"\0partition_state_file\0")
+    with mock.patch.object(process, "run", self.fake_run):
+      with self.assertRaises(calculation.CalculationError):
+        self.compute(partition="dsds")
+    self.assertEqual(self.calls, [])
+
+  def test_dsds_always_uses_model_adps(self):
+    self._qe_exe(b"\0dsds_adp_file\0")
+    pair = water_pair()
+    cell = P1Cell(pair.cell_vectors, pair.atoms, pair.labels, pair.representatives,
+                  pair.electrons, pair.masses, tuple(0.02 for _ in pair.labels))
+    with mock.patch.object(process, "run", self.fake_run):
+      self.compute(cell=cell, partition="dsds")
+    self.assertIn("partition = 'dsds'", self.xharpy_in)
+    self.assertIn("dsds_adp_file = 'dsds.adp'", self.xharpy_in)
+    with open(os.path.join(self.work, "dsds.adp")) as f:
+      rows = [l.split()[:2] for l in f if not l.startswith("#")]
+    self.assertEqual(rows, [[str(i + 1), "0.020000"] for i in pair.representatives])
+    with mock.patch.object(process, "run", self.fake_run):
+      self.compute(cell=cell, partition="mbis")
+    self.assertNotIn("dsds_adp_file", self.xharpy_in)
+
+  def test_embis_needs_paw(self):
+    with self.assertRaises(SettingsError):
+      CalculationSettings(partition="embis", family="nc").validated()
+    CalculationSettings(partition="embis", family="paw", functional="pbe").validated()
+
   def test_paw_writes_no_reconstruction_keys(self):
     with mock.patch.object(process, "run", self.fake_run):
       self.compute(family="paw")
@@ -363,6 +397,14 @@ class BinariesTest(unittest.TestCase):
     self.assertEqual(found.name, "xharpy-qe-0.1.0-abc-windows-x86_64")
     self.assertEqual(binaries.find_toolchain(root), found)
     self.assertEqual(binaries.toolchain_at(os.path.join(found.root, "bin")), found)
+
+  def test_supports_finds_option_across_read_blocks(self):
+    path = os.path.join(self.tmp, "exe")
+    with open(path, "wb") as f:
+      f.write(b"x" * ((1 << 22) - 5) + b"dsds_adp_file" + b"y" * 10)
+    self.assertTrue(binaries.supports(path, "dsds_adp_file"))
+    self.assertFalse(binaries.supports(path, "dsds_tshb_file"))
+    self.assertFalse(binaries.supports(os.path.join(self.tmp, "missing"), "dsds_adp_file"))
 
   def test_bad_checksum(self):
     with self.assertRaises(binaries.InstallError):

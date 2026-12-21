@@ -115,7 +115,7 @@ class Service:
     or, without `source`, the latest GitHub release."""
     source = source.strip().strip('"')
     if not source:
-      repo = str(OV.GetParam("user.xharpyqe.release_repo", "Niolon/xharpy-qe"))
+      repo = str(OV.GetParam("user.xharpyqe.release_repo", "Niolon/xharpyqe"))
       _print("Downloading the latest XHARPy-QE release from github.com/%s ...\n" % repo)
       found = binaries.install_latest(repo, self.install_root, _progress())
     elif os.path.isdir(source):

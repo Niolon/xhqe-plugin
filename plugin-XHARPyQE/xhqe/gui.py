@@ -51,21 +51,28 @@ HELP = {
     "Otherwise it starts from scratch, and the console says why. A restarted run "
     "that fails is repeated from scratch automatically."),
   "Partition": (
-    "Hirshfeld: stockholder partitioning with spherical pro-atoms from the "
-    "atomic datasets.\n"
+    "Hirshfeld: stockholder partitioning with spherical pro-atoms. With PAW "
+    "datasets these are all-electron valence atoms and the one-centre "
+    "corrections are partitioned on atom-centred grids, so the result does not "
+    "depend on the density cutoff.\n"
     "MBIS: minimal basis iterative stockholder.\n"
-    "EMBIS: ellipsoidal MBIS on the all-electron density.\n"
-    "Fixed-core EMBIS: EMBIS on the valence density with an analytic frozen core.\n\n"
-    "Accuracy sets the convergence of the MBIS/EMBIS fit: Test for quick checks, "
-    "Work for the refinement cycles, Publish for the final cycles."),
+    "EMBIS: ellipsoidal MBIS on the all-electron density (PAW only).\n"
+    "Fixed-core EMBIS: EMBIS on the valence density with an analytic frozen core.\n"
+    "DSDS: each atom in a fixed centred Gaussian/Slater spherical-harmonic basis, "
+    "fitted over the requested reflections. The fit is weighted in reciprocal space "
+    "with U_iso (U_eq for anisotropic atoms) of every atom in the current model.\n\n"
+    "Accuracy sets the convergence of the MBIS/EMBIS fit and the angular grid of "
+    "the one-centre corrections: Test for quick checks, Work for the refinement "
+    "cycles, Publish for the final cycles."),
   "Iterative-HAR": (
     "Iterative repeats table calculation and refinement until the model "
     "converges; Max Cycles limits the number of cycles. Both are NoSpherA2 "
     "settings shared with the other table sources.\n\n"
     "Without Iterative, Update .tscb computes one table for the current model."),
   "Diagnostics": (
-    "Diagnostics output writes partition diagnostics and timings to the "
-    "XHARPy-QE log in the olex2/XHARPyQE folder next to the structure.\n\n"
+    "Diagnostics output writes detailed diagnostics, XH_* markers and internal "
+    "timings to the XHARPy-QE log in the olex2/XHARPyQE folder next to the "
+    "structure. Without it the log keeps a short summary per stage.\n\n"
     "Status prints the installed XHARPy-QE version, the data folders and the "
     "current settings."),
 }

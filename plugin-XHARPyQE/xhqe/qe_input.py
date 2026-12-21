@@ -1,4 +1,5 @@
-"""Writers for the three files xharpy-qe.x reads: pw.in, xharpy.in and the hkl list.
+"""Writers for the files xharpy-qe.x reads: pw.in, xharpy.in, the hkl list and,
+for DSDS with model ADPs, the ADP list.
 
 Pure functions of a P1Cell, the settings and the pseudopotential file names.
 """
@@ -82,8 +83,10 @@ def pw_input(cell: P1Cell, pseudo_files: Dict[str, str],
 
 def xharpy_input(cell: P1Cell, settings: CalculationSettings, hkl_file: str,
                  output_file: str, state_file: str,
-                 companions: Optional[Dict[str, str]] = None) -> str:
-  """`companions` maps element to its .xae file inside PSEUDO_DIR; required for USPP."""
+                 companions: Optional[Dict[str, str]] = None,
+                 adp_file: Optional[str] = None) -> str:
+  """`companions` maps element to its .xae file inside PSEUDO_DIR; required for NC and USPP.
+  `adp_file` (DSDS only) names the file written by dsds_adp_text."""
   entries = [
     "protocol_version = 1",
     "partition = " + _q(settings.partition),
@@ -103,11 +106,27 @@ def xharpy_input(cell: P1Cell, settings: CalculationSettings, hkl_file: str,
                 "ae_reconstruction = 'matched'"]
     entries += ["reconstruction_file(%d) = %s" % (i, _q("./%s/%s" % (PSEUDO_DIR, companions[e])))
                 for i, e in enumerate(cell.elements, start=1)]
+  if settings.partition == "dsds" and adp_file:
+    entries.append("dsds_adp_file = " + _q(adp_file))
   if settings.partition != "hirshfeld":
     entries.append("partition_state_file = " + _q(state_file))
     # An absent state (first cycle, or discarded by the restart heuristic) is a fresh fit.
     entries.append("partition_state_restart = .true.")
   return "&XHARPY\n" + "".join("  %s\n" % e for e in entries) + "/\n"
+
+
+def dsds_adp_text(cell: P1Cell) -> str:
+  """`atom_index U_iso` lines (one-based QE atom, A^2) for dsds_adp_file.
+
+  One line per asymmetric-unit atom, at its representative; xharpy-qe.x applies
+  it to the whole orbit. Atoms without a positive U keep the XHARPy-QE default.
+  """
+  if len(cell.u_iso) != len(cell.labels):
+    raise ValueError("No displacement parameters for the DSDS ADP file")
+  lines = ["# atom_index U_iso(A^2), from the current model"]
+  lines += ["%d %.6f  # %s" % (i + 1, u, label)
+            for i, u, label in zip(cell.representatives, cell.u_iso, cell.labels) if u > 0]
+  return "\n".join(lines) + "\n"
 
 
 def hkl_text(indices: Iterable[HKL]) -> str:

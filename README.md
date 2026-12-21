@@ -1,6 +1,6 @@
 # XHARPyQE for Olex2
 
-An Olex2 plugin that offers [XHARPy-QE](https://github.com/Niolon/xharpy-qe)
+An Olex2 plugin that offers [XHARPy-QE](https://github.com/Niolon/xharpyqe)
 as a form-factor source in NoSpherA2. XHARPy-QE partitions a periodic Quantum
 ESPRESSO density (Hirshfeld, MBIS, EMBIS, fixed-core EMBIS) and writes the
 `.tscb` table that NoSpherA2's HAR loop refines against.

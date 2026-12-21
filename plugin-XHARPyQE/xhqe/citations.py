@@ -18,6 +18,7 @@ PARTITION = {
   "mbis": ("mbis",),
   "embis": ("embis",),
   "embis_fixed_core": ("embis",),
+  "dsds": (),          # no separate publication yet; covered by the XHARPy-QE citation
 }
 DATASETS = {
   "nc": ("oncvpsp", "spms"),

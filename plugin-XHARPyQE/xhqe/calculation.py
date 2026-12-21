@@ -24,6 +24,7 @@ from .settings import CalculationSettings
 
 PW_INPUT = "pw.in"
 HKL_FILE = "xharpy.hkl"
+ADP_FILE = "dsds.adp"
 STATE_FILE = "partition.state"
 SNAPSHOT_FILE = "previous_cycle.json"
 
@@ -138,6 +139,15 @@ def _require_closed_shell(cell: P1Cell) -> None:
       "are not supported yet." % cell.electrons)
 
 
+def _require_features(settings: CalculationSettings, toolchain: Toolchain) -> None:
+  """Refuse options the installed executables predate, before any work is done."""
+  from .binaries import supports
+  if settings.partition == "dsds" and not supports(toolchain.qe, "dsds_adp_file"):
+    raise CalculationError(
+      "The installed XHARPy-QE executables (%s) predate DSDS partitioning; update them "
+      "with spy.XHARPyQE.install() or choose another partition." % toolchain.name)
+
+
 def _check_functional(log: str, settings: CalculationSettings) -> None:
   """Refuse a table computed with anything but the requested functional."""
   expected = functionals.get(settings.functional).xc_ids
@@ -173,6 +183,7 @@ def compute(cell: P1Cell, reflections: List[HKL], settings: CalculationSettings,
   if not reflections:
     raise CalculationError("No reflections to compute.")
   _require_closed_shell(cell)
+  _require_features(settings, toolchain)
   functional = functionals.PSEUDO_FUNCTIONAL
   upf = pseudos.ensure(cell.elements, functional, settings.family, on_output, should_stop)
   settings = resolve_cutoffs(settings, list(upf.values()),
@@ -195,9 +206,14 @@ def compute(cell: P1Cell, reflections: List[HKL], settings: CalculationSettings,
                                    for e in cell.elements})
 
   table = name + ".tscb"
+  adp_file = None
+  if settings.partition == "dsds":
+    adp_file = ADP_FILE
+    _write(work_dir, ADP_FILE, qe_input.dsds_adp_text(cell))
   _write(work_dir, PW_INPUT, qe_input.pw_input(cell, pseudo_names, settings, restart_qe))
   _write(work_dir, "xharpy.in",
-         qe_input.xharpy_input(cell, settings, HKL_FILE, table, STATE_FILE, companions))
+         qe_input.xharpy_input(cell, settings, HKL_FILE, table, STATE_FILE, companions,
+                               adp_file))
   _write(work_dir, HKL_FILE, qe_input.hkl_text(reflections))
   table_path = os.path.join(work_dir, table)
   if os.path.exists(table_path):

@@ -38,6 +38,7 @@ def p1_cell_from(xray_structure) -> P1Cell:
 
   atoms: List[CellAtom] = []
   representatives: List[int] = []
+  u_iso: List[float] = []
   masses = {}
   electrons = 0
   for index, sc in enumerate(scatterers):
@@ -52,6 +53,7 @@ def p1_cell_from(xray_structure) -> P1Cell:
     if any(abs(d - round(d)) > 1e-6 for d in first):
       raise StructureError("Unexpected symmetry orbit order for %s." % sc.label)
     representatives.append(len(atoms))
+    u_iso.append(float(sc.u_iso_or_equiv(xs.unit_cell())))
     for site in orbit:
       atoms.append(CellAtom(element, tuple(float(x) % 1.0 for x in site), index))
     electrons += int(round(sc.electron_count())) * len(orbit)
@@ -67,6 +69,7 @@ def p1_cell_from(xray_structure) -> P1Cell:
     representatives=tuple(representatives),
     electrons=electrons,
     masses=tuple(masses.items()),
+    u_iso=tuple(u_iso),
   )
 
 

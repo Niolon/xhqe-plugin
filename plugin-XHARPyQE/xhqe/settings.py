@@ -13,7 +13,7 @@ from .functionals import BY_NAME, DEFAULT as DEFAULT_FUNCTIONAL, NAMES as FUNCTI
 # (value, display label); the order is the order shown in the GUI.
 FAMILY_CHOICES = (("uspp", "Ultrasoft"), ("nc", "Norm-conserving"), ("paw", "PAW"))
 PARTITION_CHOICES = (("embis_fixed_core", "Fixed-core EMBIS"), ("mbis", "MBIS"),
-                     ("embis", "EMBIS"), ("hirshfeld", "Hirshfeld"))
+                     ("embis", "EMBIS"), ("hirshfeld", "Hirshfeld"), ("dsds", "DSDS"))
 ACCURACY_CHOICES = (("test", "Test"), ("work", "Work"), ("publish", "Publish"))
 
 FAMILIES = tuple(v for v, _ in FAMILY_CHOICES)
@@ -48,6 +48,9 @@ class CalculationSettings:
     problems: List[str] = []
     if self.partition not in PARTITIONS:
       problems.append("Unknown partition %r; choose %s" % (self.partition, _labels(PARTITION_CHOICES)))
+    elif self.partition == "embis" and self.family != "paw":
+      problems.append("EMBIS on the all-electron density requires PAW datasets; "
+                      "use Fixed-core EMBIS with %s" % dict(FAMILY_CHOICES).get(self.family, self.family))
     if self.functional not in FUNCTIONALS:
       problems.append("Unknown functional %r" % self.functional)
     if self.family not in FAMILIES:

@@ -86,6 +86,34 @@ def find_toolchain(install_root: str, override: str = "") -> Optional[Toolchain]
   return None
 
 
+_SUPPORT_CACHE = {}
+
+
+def supports(executable: str, option: str) -> bool:
+  """True when `executable` knows the input option `option`.
+
+  Releases share a version number, so features are detected instead: gfortran
+  keeps every namelist object name as a string in the executable. Cached per
+  file size and modification time.
+  """
+  try:
+    st = os.stat(executable)
+  except OSError:
+    return False
+  key = (os.path.abspath(executable), st.st_size, st.st_mtime, option)
+  if key not in _SUPPORT_CACHE:
+    needle = option.encode("ascii")
+    found, tail = False, b""
+    with open(executable, "rb") as f:
+      for block in iter(lambda: f.read(1 << 22), b""):
+        if needle in tail + block:
+          found = True
+          break
+        tail = block[-len(needle):]
+    _SUPPORT_CACHE[key] = found
+  return _SUPPORT_CACHE[key]
+
+
 def sha256_of(path: str) -> str:
   h = hashlib.sha256()
   with open(path, "rb") as f:

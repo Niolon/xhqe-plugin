@@ -155,6 +155,10 @@ def text(data: dict) -> str:
     "   K-POINTS:         %s" % _kpoints(data, cif=True),
     "   PARTITIONING:     %s" % dict(PARTITION_CHOICES)[data["partition"]],
     "   ACCURACY:         %s" % dict(ACCURACY_CHOICES)[data["accuracy_mode"]],
+  ]
+  if data["partition"] == "dsds":
+    lines.append("   DSDS ADPs:        U_iso/U_eq of the current model")
+  lines += [
     "   DATE:             %s" % data["date"],
     "",
     "Please cite:",
@@ -202,6 +206,10 @@ def report(data: dict, structure: str) -> str:
     "embis": "the ellipsoidal MBIS (EMBIS) method %s on the all-electron density" % cite("embis"),
     "embis_fixed_core": "fixed-core EMBIS, i.e. the ellipsoidal MBIS method %s applied to the "
                         "valence density with an analytic frozen core" % cite("embis"),
+    "dsds": "DSDS partitioning, which represents the symmetry-equivalent atoms in a fixed "
+            "centred Gaussian/Slater spherical-harmonic basis fitted over the requested "
+            "reflections, weighted with the isotropic displacement parameters of the "
+            "current model",
   }[data["partition"]]
   methods = (
     "Aspherical atomic form factors were calculated with XHARPy-QE %s (%s) and used in a "
