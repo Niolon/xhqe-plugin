@@ -141,8 +141,7 @@ def spin_setup(cell: P1Cell, settings: CalculationSettings) -> spin_mod.SpinSetu
     if settings.spin_mode == "unpaired":
       return spin_mod.setup(cell, settings.unpaired_electrons)
     if settings.spin_mode == "sites":
-      return spin_mod.setup(cell, settings.unpaired_electrons, settings.site_moments,
-                            settings.spin_flip_ops)
+      return spin_mod.setup(cell, 0.0, settings.site_moments, settings.spin_flip_ops)
     return spin_mod.setup(cell, 0.0)
   except spin_mod.SpinError as e:
     raise CalculationError(str(e))

@@ -97,7 +97,7 @@ and whether each can reverse the spins.
 | `ecutwfc`, `ecutrho` | 40, 200 Ry | used when `recommended_cutoffs` is off |
 | `kpoints` | `gamma` | or a grid such as `2 2 1` |
 | `spin_mode` | `closed` | `closed`; `unpaired`: collinear spin-polarised with the same moment in every asymmetric unit; `sites`: starting moments per atom, optionally reversed by symmetry elements |
-| `unpaired_electrons` | 0 | net, per asymmetric unit (`unpaired` and `sites`); the cell moment is this times the non-reversed minus the reversed asymmetric units (`0.5` for a radical on a twofold special position) |
+| `unpaired_electrons` | 0 | per asymmetric unit, `unpaired` mode only; the cell moment is this times the asymmetric units in the cell (`0.5` for a radical on a twofold special position). In `sites` mode the cell moment is the sum of the starting moments over the cell |
 | `site_moments` | blank | `sites`: signed starting moments on asymmetric-unit atoms, e.g. `Cu1 1 Cu2 -1`; such atoms become separate QE species. Set in the table of the settings block |
 | `spin_flip_ops` | blank | `sites`: the independent symmetry elements (generators) that reverse the moments, as `x,y,z` strings; the reversal of all other operations follows (k = 0 magnetic order). Ticked in the table, where elements that no consistent order can reverse, or that fix a moment-carrying atom on a special position, are greyed out |
 | `threads` | `auto` | OpenMP threads; `auto` uses every core |

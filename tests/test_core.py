@@ -541,22 +541,22 @@ class SymmetryElementTest(unittest.TestCase):
                   ("x,y,z", "-x,y,-z", "-x,-y,-z", "x,-y,z"), axis)
     self.assertEqual([e.available for e in spin.elements(c, {"O1": 1.0})], [False, True])
 
-  def test_moments_must_agree_with_the_net_count(self):
+  def test_cell_moment_follows_the_site_moments(self):
     pm1 = ((IDENTITY, INVERSION), ("x,y,z", "-x,-y,-z"))
-    # on the inversion centre the atom is half an asymmetric unit's worth per cell
+    # on the inversion centre the atom occurs once per cell; no per-ASU count is needed
     centre = self.cell(*pm1, atoms=[CellAtom("Fe", (0.5, 0.5, 0.0), 0, 0)], names=("Fe1",))
-    self.assertEqual(spin.setup(centre, 2, "Fe1 4").tot_magnetization, 4)
-    with self.assertRaisesRegex(spin.SpinError, r"to 2\. Fe1 on a special position"):
-      spin.setup(centre, 4, "Fe1 4")
-    with self.assertRaisesRegex(spin.SpinError, "to 2"):
-      spin.setup(centre, 0, "Fe1 4")
-    # a general position: the moments are a starting guess, 0.7 for a radical is fine
+    self.assertEqual(spin.setup(centre, 0, "Fe1 4").tot_magnetization, 4)
+    self.assertEqual(spin.setup(centre, 7, "Fe1 4").tot_magnetization, 4)  # ignored
     general = self.cell(*pm1, atoms=[CellAtom("O", (0.1, 0.2, 0.3), 0, 0),
                                      CellAtom("O", (0.9, 0.8, 0.7), 0, 1)])
-    self.assertEqual(spin.setup(general, 1, "O1 0.7").tot_magnetization, 2)
-    with self.assertRaises(spin.SpinError) as ctx:
-      spin.setup(general, 3, "O1 1")
-    self.assertNotIn("special position", str(ctx.exception))
+    # a starting guess: 2 x 0.7 rounds to the nearest count that fits 16 electrons
+    self.assertEqual(spin.setup(general, 0, "O1 0.7").tot_magnetization, 2)
+    s = spin.setup(general, 0, "O1 -1")          # all reversed: the same state
+    self.assertEqual(s.tot_magnetization, 2)
+    self.assertEqual([x.moment for x in s.species], [1.0])
+    self.assertEqual(spin.setup(general, 0, "O1 1", "-x,-y,-z").tot_magnetization, 0)
+    with self.assertRaisesRegex(spin.SpinError, "need an even count"):
+      spin.setup(general, 0, "O1 0.5")             # 1 lies between 0 and 2
 
   def test_moment_hints(self):
     self.assertIn("high spin 4, low spin 0", spin.moment_hint("Fe"))

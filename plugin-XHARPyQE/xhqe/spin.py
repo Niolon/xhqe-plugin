@@ -18,8 +18,10 @@ density of both spin channels:
 
 With site moments, the atoms are split into QE species by their starting
 moment (Cu1, Cu2: same pseudopotential, starting_magnetization +-), and the
-cell moment is still fixed: unpaired_electrons times (non-flipped - flipped
-asymmetric units), which is 0 for any antiparallel order. QE then finds the
+cell moment is fixed to the sum of the starting moments over the cell atoms
+(reversed images negative, an atom on a special position once), rounded to
+the nearest count with the parity of the cell's electrons; any antiparallel
+order gives 0. QE then finds the
 symmetry of the split species only; the total density keeps the full
 symmetry, so one table column per asymmetric-unit atom stays valid.
 
@@ -382,44 +384,27 @@ def parse_generators(text: str, cell: P1Cell) -> List[int]:
   return sorted(set(found))
 
 
-def _orbit_size(cell: P1Cell, representative: int) -> int:
-  x0 = cell.atoms[representative].frac
-  return cell.asu_count // max(1, sum(1 for op in cell.operations
-                                       if _same_site(_apply(op, x0), x0)))
-
-
-def _check_net(cell: P1Cell, moments: Dict[str, float], atom_moment: List[float], n: int,
-               net_units: int, unpaired_electrons: float) -> None:
-  """Refuse starting moments that clearly disagree with the net unpaired count.
-
-  The moments are only a starting guess, so a moderate difference is fine (0.7 on
-  one atom of a radical); a factor such as an atom on a special position counted
-  as a whole one per asymmetric unit is not.
-  """
-  if not any(moments.values()):
-    return
+def _net_from_moments(cell: P1Cell, atom_moment: List[float]) -> int:
+  """The cell moment the starting moments describe: their sum over the cell atoms,
+  rounded to the nearest whole count with the parity of the cell's electrons."""
   implied = sum(atom_moment)
-  if abs(implied - n) <= max(1.0, 0.5 * abs(implied)):
-    return
-  msg = ("The starting moments add up to %g unpaired electron(s) per unit cell, but %g "
-         "per asymmetric unit sets %d (%d asymmetric units in the cell)."
-         % (implied, unpaired_electrons, n, cell.asu_count))
-  if net_units:
-    msg += " Set the unpaired electrons per asymmetric unit to %g." % (implied / net_units)
-    special = [l for l, rep in zip(cell.labels, cell.representatives)
-               if moments.get(l) and _orbit_size(cell, rep) < cell.asu_count]
-    if special:
-      msg += (" %s on a special position count%s with %s share of the asymmetric unit, "
-              "e.g. 2 for a high-spin Fe(II) on an inversion centre in P2(1)/c."
-              % (", ".join(special), "s" if len(special) == 1 else "",
-                 "its" if len(special) == 1 else "their"))
-  else:
-    msg += " This order cancels the moments; the net count is 0."
-  raise SpinError(msg)
+  low = int(math.floor(implied))
+  fits = [k for k in range(low - 1, low + 3) if (cell.electrons - k) % 2 == 0]
+  fits.sort(key=lambda k: abs(k - implied))
+  if abs(abs(fits[0] - implied) - abs(fits[1] - implied)) < 1e-6:
+    raise SpinError(
+      "The starting moments add up to %g unpaired electron(s) per unit cell, but its %d "
+      "electrons need an %s count; change a moment so the sum is closer to %d or %d."
+      % (implied, cell.electrons, "odd" if cell.electrons % 2 else "even",
+         min(fits[:2]), max(fits[:2])))
+  return fits[0]
 
 
-def setup(cell: P1Cell, unpaired_electrons: float, site_moments: str = "",
+def setup(cell: P1Cell, unpaired_electrons: float = 0.0, site_moments: str = "",
           flipping_operations: str = "") -> SpinSetup:
+  """The spin state: from unpaired electrons per asymmetric unit (ferromagnetic), or,
+  once any site moment is given, from the moments alone (unpaired_electrons is then
+  ignored)."""
   moments = parse_site_moments(site_moments, cell.labels)
   reversing = parse_generators(flipping_operations, cell)
   if reversing and not any(moments.values()):
@@ -432,28 +417,6 @@ def setup(cell: P1Cell, unpaired_electrons: float, site_moments: str = "",
         "No consistent magnetic order reverses exactly %s; check the symmetry elements again"
         % "; ".join(cell.operation_labels[g] for g in reversing))
     check_magnetic_group(cell, flipped)
-  down = len(flipped)               # one asymmetric unit per operation
-  up = cell.asu_count - down
-  total = unpaired_electrons * (up - down)
-  n = int(round(total))
-  if abs(total - n) > 1e-6:
-    raise SpinError(
-      "%g unpaired electron(s) per asymmetric unit give %g per unit cell (%d asymmetric "
-      "units); the cell needs a whole number." % (unpaired_electrons, total, cell.asu_count))
-  if abs(n) > cell.electrons:
-    raise SpinError("%d unpaired electrons exceed the %d electrons of the unit cell."
-                    % (abs(n), cell.electrons))
-  polarised = bool(n) or any(moments.values())
-  if (cell.electrons - n) % 2:
-    if not polarised:
-      raise SpinError(
-        "The unit cell has an odd number of electrons (%d), so it cannot be closed-shell. "
-        "Choose Unpaired electrons under Spin in the XHARPy-QE settings and set them per "
-        "asymmetric unit, e.g. 1 for a radical." % cell.electrons)
-    raise SpinError(
-      "%d unpaired electrons per unit cell do not fit its %d electrons: both must be even "
-      "or both odd." % (abs(n), cell.electrons))
-
   # starting moment of every cell atom: its asymmetric-unit atom's, reversed on flipped images
   atom_moment: List[float] = []
   for atom in cell.atoms:
@@ -470,7 +433,31 @@ def setup(cell: P1Cell, unpaired_electrons: float, site_moments: str = "",
       if atom.op_index in flipped:
         m = -m
     atom_moment.append(m)
-  _check_net(cell, moments, atom_moment, n, up - down, unpaired_electrons)
+
+  if any(moments.values()):
+    n = _net_from_moments(cell, atom_moment)
+    if n < 0:                         # the same state with all spins reversed
+      n, atom_moment = -n, [-m for m in atom_moment]
+  else:
+    total = unpaired_electrons * cell.asu_count
+    n = int(round(total))
+    if abs(total - n) > 1e-6:
+      raise SpinError(
+        "%g unpaired electron(s) per asymmetric unit give %g per unit cell (%d asymmetric "
+        "units); the cell needs a whole number." % (unpaired_electrons, total, cell.asu_count))
+  if n > cell.electrons:
+    raise SpinError("%d unpaired electrons exceed the %d electrons of the unit cell."
+                    % (n, cell.electrons))
+  polarised = bool(n) or any(moments.values())
+  if (cell.electrons - n) % 2:
+    if not polarised:
+      raise SpinError(
+        "The unit cell has an odd number of electrons (%d), so it cannot be closed-shell. "
+        "Choose Unpaired electrons under Spin in the XHARPy-QE settings and set them per "
+        "asymmetric unit, e.g. 1 for a radical." % cell.electrons)
+    raise SpinError(
+      "%d unpaired electrons per unit cell do not fit its %d electrons: both must be even "
+      "or both odd." % (n, cell.electrons))
 
   species: List[Species] = []
   atom_species: List[int] = []
@@ -491,7 +478,7 @@ def setup(cell: P1Cell, unpaired_electrons: float, site_moments: str = "",
     description = "closed shell"
   else:
     description = "collinear spin-polarised, net %d unpaired electron(s) per unit cell" % n
-    if moments:
+    if any(moments.values()):
       description += "; starting moments " + ", ".join(
         "%s %+g" % (l, m) for l, m in moments.items())
     if flipped:

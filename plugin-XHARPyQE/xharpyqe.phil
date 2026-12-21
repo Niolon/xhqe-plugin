@@ -35,7 +35,7 @@ snum{
       .help = "closed (closed shell), unpaired (the same moment in every asymmetric unit) or sites (starting moments per atom, optionally reversed by symmetry elements)"
     unpaired_electrons = 0
       .type = float
-      .help = "Net unpaired electrons per asymmetric unit, used by the unpaired and sites spin modes; the cell moment is this times the non-reversed minus the reversed asymmetric units. 0.5 suits a radical on a twofold special position"
+      .help = "Unpaired electrons per asymmetric unit, used by the unpaired spin mode; the cell moment is this times the asymmetric units in the cell. 0.5 suits a radical on a twofold special position. The sites mode takes the cell moment from the starting moments instead"
     site_moments = ""
       .type = str
       .help = "Signed starting moments (Bohr magnetons) on asymmetric-unit atoms, e.g. 'Cu1 1 Cu2 -1'; blank puts no moment on any site"

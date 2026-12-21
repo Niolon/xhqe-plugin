@@ -58,12 +58,11 @@ HELP = {
     "i.e. the same moment everywhere (ferromagnetic alignment). Use 1 for a radical, "
     "2 for a triplet and 0.5 for a radical on a twofold special position. The cell "
     "total must be a whole number with the parity of the cell's electron count.\n\n"
-    "The line below the field shows the resulting count per unit cell, or in red "
-    "why the input is refused. With site moments the moments must roughly add up "
-    "to that count; a clear mismatch, typically an atom on a special position "
-    "counted as a whole one, is refused with the value to use.\n\n"
+    "The line below shows the resulting count per unit cell, or in red why the "
+    "input is refused.\n\n"
     "Site moments: starting moments per atom, for broken-symmetry and "
-    "antiferromagnetic states; see the help of the table.\n\n"
+    "antiferromagnetic states; the cell moment follows from them. See the help of "
+    "the table.\n\n"
     "The total density of both spin channels is partitioned."),
   "Site-Moments": (
     "Starting moments: unpaired electrons on an atom of the asymmetric unit, signed "
@@ -72,7 +71,9 @@ HELP = {
     "Reversing elements: tick a symmetry element to put the opposite moment on its "
     "images. It applies to all atoms alike; the only per-atom choice is the sign. "
     "Greyed: no consistent order, or it maps an atom with a moment onto itself.\n\n"
-    "Net unpaired/ASU: 0 once anything is reversed. Only magnetic cells equal to "
+    "Cell moment: the sum of the moments over the unit cell (an atom on a special "
+    "position once, reversed images negative), rounded to a whole count that fits "
+    "the electrons; 0 for an antiferromagnetic order. Only magnetic cells equal to "
     "the unit cell; runs are slower (less symmetry)."),
   "Partition": (
     "Hirshfeld: stockholder partitioning with spherical pro-atoms. With PAW "
@@ -257,26 +258,27 @@ def _spin_check(cell, sites: bool) -> str:
   asymmetric unit count is easy to get wrong for atoms on special positions."""
   from . import spin
   try:
-    unpaired = float(OV.GetParam("snum.xharpyqe.unpaired_electrons", 0) or 0)
-    setup = spin.setup(cell, unpaired,
-                       OV.GetParam("snum.xharpyqe.site_moments", "") if sites else "",
-                       OV.GetParam("snum.xharpyqe.spin_flip_ops", "") if sites else "")
+    if sites:
+      setup = spin.setup(cell, 0.0, OV.GetParam("snum.xharpyqe.site_moments", ""),
+                         OV.GetParam("snum.xharpyqe.spin_flip_ops", ""))
+    else:
+      setup = spin.setup(cell, float(OV.GetParam("snum.xharpyqe.unpaired_electrons", 0) or 0))
   except (spin.SpinError, ValueError) as e:
     return _note("Spin", str(e), error=True)
+  if sites and not setup.site_moments:
+    return _note("Site-Moments", "No starting moments yet: closed shell.")
   return _note("Spin", "Gives %d unpaired electron(s) per unit cell (%d asymmetric units)."
                % (setup.tot_magnetization, cell.asu_count))
 
 
 def _spin_rows() -> str:
-  """Spin mode; the unpaired electrons for the polarised modes; for site moments a
+  """Spin mode; the unpaired electrons per asymmetric unit; or, for site moments, a
   table of starting moments and of the independent symmetry elements that may
   reverse them, greyed out where no consistent order allows it."""
   mode = str(OV.GetParam("snum.xharpyqe.spin_mode", "closed")).strip().lower()
   first = _combo("spin_mode", "Spin", SPIN_CHOICES, _set("spin_mode") + " >> html.Update()")
   if mode == "unpaired":
     first += _text("unpaired_electrons", "Unpaired e/ASU", refresh=True)
-  elif mode == "sites":
-    first += _text("unpaired_electrons", "Net unpaired/ASU", refresh=True)
   head = _row("Spin", first)
   if mode not in ("unpaired", "sites"):
     return head

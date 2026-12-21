@@ -45,7 +45,7 @@ class CalculationSettings:
   conv_thr_per_atom: float = 1e-7                 # Ry; QE conv_thr = this x atoms in the cell
   mixing_beta: float = 0.4
   spin_mode: str = "closed"                        # closed, unpaired or sites (SPIN_CHOICES)
-  unpaired_electrons: float = 0.0                  # net, per asymmetric unit
+  unpaired_electrons: float = 0.0                  # per asymmetric unit, unpaired mode only
   site_moments: str = ""                           # "Cu1 1 Cu2 -1": signed starting moments
   spin_flip_ops: str = ""                          # operations that reverse them (see spin.py)
   threads: int = 0                                 # 0: all cores (auto)
@@ -102,8 +102,8 @@ def describe(s: CalculationSettings) -> List[str]:
     "k-points: " + ("gamma" if s.kpoints is None else " ".join(map(str, s.kpoints))),
     "Spin: " + {"closed": "closed shell",
                 "unpaired": "%g unpaired electron(s) per asymmetric unit" % s.unpaired_electrons,
-                "sites": "site moments %s, net %g unpaired electron(s) per asymmetric unit%s"
-                         % (s.site_moments or "(none)", s.unpaired_electrons,
+                "sites": "site moments %s%s"
+                         % (s.site_moments or "(none)",
                             "; reversed by " + s.spin_flip_ops if s.spin_flip_ops else "")
                 }.get(s.spin_mode, s.spin_mode),
     "Threads: %s" % ("auto (%d)" % s.thread_count if not s.threads else s.threads),
