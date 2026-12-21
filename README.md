@@ -81,7 +81,9 @@ NoSpherA2's runs history, the calculation log and the CIF still know how a table
 was made after it has been archived and switched back.
 
 `spy.XHARPyQE.tsc()` computes a table once without refining;
-`spy.XHARPyQE.status()` shows the installation and the current settings.
+`spy.XHARPyQE.status()` shows the installation and the current settings;
+`spy.XHARPyQE.symops()` lists the independent symmetry elements of the structure
+and whether each can reverse the spins.
 
 ### Settings (`snum.xharpyqe`)
 
@@ -89,12 +91,16 @@ was made after it has been archived and switched back.
 | --- | --- | --- |
 | `functional` | `r2scan` | best first in the functional campaign: `r2scan` (R2SCAN, NC only), `thfco` (TH-FCO), `thfc`, `th4`, `hcth407`, `rpbe`, `pbemol`, `olyp`, `pbe` |
 | `family` | `nc` | atomic datasets: `nc` (Norm-conserving pseudopotentials, ONCV with SPMS recipes) or `uspp` (Ultrasoft pseudopotentials, PSLibrary), both with matched all-electron reconstruction, or `paw` (PAW datasets, PSLibrary) |
-| `partition` | `embis_fixed_core` | `embis_fixed_core`, `mbis`, `embis`, `hirshfeld` |
+| `partition` | `hirshfeld` | `hirshfeld`, `embis_fixed_core`, `mbis`, `embis` (PAW only), `dsds` (fit weighted with the model's U_iso/U_eq) |
 | `accuracy_mode` | `work` | use `publish` for the final cycles |
 | `recommended_cutoffs` | on | largest cutoffs suggested by the atomic datasets (NC: 1e-4 Ha/electron from the ONCV convergence tables, ecutrho = 4 x ecutwfc); ecutrho is raised further if the data resolution needs it |
 | `ecutwfc`, `ecutrho` | 40, 200 Ry | used when `recommended_cutoffs` is off |
 | `kpoints` | `gamma` | or a grid such as `2 2 1` |
-| `threads` | 4 | OpenMP threads |
+| `spin_mode` | `closed` | `closed`; `unpaired`: collinear spin-polarised with the same moment in every asymmetric unit; `sites`: starting moments per atom, optionally reversed by symmetry elements |
+| `unpaired_electrons` | 0 | net, per asymmetric unit (`unpaired` and `sites`); the cell moment is this times the non-reversed minus the reversed asymmetric units (`0.5` for a radical on a twofold special position) |
+| `site_moments` | blank | `sites`: signed starting moments on asymmetric-unit atoms, e.g. `Cu1 1 Cu2 -1`; such atoms become separate QE species. Set in the table of the settings block |
+| `spin_flip_ops` | blank | `sites`: the independent symmetry elements (generators) that reverse the moments, as `x,y,z` strings; the reversal of all other operations follows (k = 0 magnetic order). Ticked in the table, where elements that no consistent order can reverse, or that fix a moment-carrying atom on a special position, are greyed out |
+| `threads` | `auto` | OpenMP threads; `auto` uses every core |
 
 Atomic datasets (pseudopotentials or PAW datasets) are generated with PBE on
 first use (`xharpy-oncvpsp.x` for
@@ -106,8 +112,13 @@ functional. R2SCAN is a meta-GGA and therefore NC only.
 ### Limitations
 
 - Ordered structures only: no `PART` disorder or partial occupancy.
-- Closed-shell only: open-shell crystals need per-species starting
-  magnetizations, which are not offered yet.
+- The unit cell is neutral: a net charge from ionic scattering types, or a
+  non-zero NoSpherA2 Charge, is refused. Ionic types that balance are fine;
+  the atomic datasets are neutral either way.
+- Spin is collinear and the total density is partitioned; no spin-resolved
+  form factors. Magnetic orders need a k = 0 magnetic space group: magnetic
+  cells larger than the unit cell are not covered. Site moments lower the
+  symmetry QE uses, so those runs are slower.
 - One `.tscb` per structure; `.tsc`/`.tscb` files from elsewhere are still
   selected through NoSpherA2's own list.
 
@@ -123,6 +134,7 @@ plugin-XHARPyQE/
     settings.py         calculation settings and validation
     functionals.py      functional catalogue (Libxc IDs)
     qe_input.py         pw.in / xharpy.in / hkl writers
+    spin.py             spin state: aligned moments, site moments, magnetic order
     process.py          subprocess runner with log streaming
     binaries.py         release download, verification, unpacking
     pseudo.py           atomic dataset cache, suggested cutoffs

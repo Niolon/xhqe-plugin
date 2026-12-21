@@ -16,7 +16,7 @@ import shutil
 from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Optional
 
-from . import functionals, process, pseudo, qe_input
+from . import functionals, process, pseudo, qe_input, spin as spin_mod
 from .binaries import Toolchain
 from .crystal import HKL, P1Cell
 from .pseudo import PseudoLibrary
@@ -42,13 +42,16 @@ class Result:
   metadata: str    # <table>.model.json, may be missing
   log: str
   settings: CalculationSettings   # as used, with the resolved cutoffs
+  unpaired: int = 0                # unpaired electrons in the cell; 0 = closed shell
+  spin: str = "closed shell"       # the spin state as used, for the record
 
 
-def snapshot(cell: P1Cell, settings: CalculationSettings) -> dict:
+def snapshot(cell: P1Cell, settings: CalculationSettings, spin: str = "closed shell") -> dict:
   """What restart_verdict compares between consecutive cycles (JSON-compatible)."""
   return json.loads(json.dumps({
     "settings": {"functional": settings.functional, "family": settings.family,
-                 "cutoffs": [settings.ecutwfc, settings.ecutrho], "kpoints": settings.kpoints},
+                 "cutoffs": [settings.ecutwfc, settings.ecutrho], "kpoints": settings.kpoints,
+                 "spin": spin},
     "elements": [a.element for a in cell.atoms],
     "cell": [list(v) for v in cell.cell_vectors],
     "positions": [list(a.frac) for a in cell.atoms],
@@ -130,13 +133,40 @@ def _stage(work_dir: str, sources: Dict[str, str]) -> Dict[str, str]:
   return names
 
 
-def _require_closed_shell(cell: P1Cell) -> None:
-  """Runs are closed-shell (nspin = 1). Open-shell crystals need per-species
-  starting magnetizations, which the plugin does not offer yet."""
-  if cell.electrons % 2:
+def spin_setup(cell: P1Cell, settings: CalculationSettings) -> spin_mod.SpinSetup:
+  """The spin state for these settings (see spin.py); errors as CalculationError.
+  Only the fields of the selected spin mode count, so switching back to closed
+  shell needs no clearing of the others."""
+  try:
+    if settings.spin_mode == "unpaired":
+      return spin_mod.setup(cell, settings.unpaired_electrons)
+    if settings.spin_mode == "sites":
+      return spin_mod.setup(cell, settings.unpaired_electrons, settings.site_moments,
+                            settings.spin_flip_ops)
+    return spin_mod.setup(cell, 0.0)
+  except spin_mod.SpinError as e:
+    raise CalculationError(str(e))
+
+
+def unpaired_in_cell(cell: P1Cell, settings: CalculationSettings) -> int:
+  """Unpaired electrons of the whole cell; 0 runs closed-shell."""
+  return spin_setup(cell, settings).tot_magnetization
+
+
+def require_neutral(cell: P1Cell, requested_charge: int = 0) -> None:
+  """The periodic calculation is of a neutral cell: refuse a model whose ionic
+  scattering types, or a requested charge, say otherwise."""
+  if requested_charge:
     raise CalculationError(
-      "The unit cell has an odd number of electrons (%d); open-shell structures "
-      "are not supported yet." % cell.electrons)
+      "The NoSpherA2 Charge is %+d, but XHARPy-QE computes a periodic, neutral unit "
+      "cell. Set Charge to 0; counter-ions belong in the model." % requested_charge)
+  net = cell.net_charge
+  if net:
+    ions = ", ".join("%s %+d" % (l, q) for l, q in zip(cell.labels, cell.charges) if q)
+    raise CalculationError(
+      "The unit cell carries a net charge of %+d from the ionic scattering types "
+      "(%s). XHARPy-QE computes a neutral cell: complete the model (counter-ions, "
+      "hydrogen atoms) or use neutral scattering types." % (net, ions))
 
 
 def _require_features(settings: CalculationSettings, toolchain: Toolchain) -> None:
@@ -182,7 +212,8 @@ def compute(cell: P1Cell, reflections: List[HKL], settings: CalculationSettings,
             should_stop: Optional[Callable[[], bool]] = None) -> Result:
   if not reflections:
     raise CalculationError("No reflections to compute.")
-  _require_closed_shell(cell)
+  require_neutral(cell)
+  spin = spin_setup(cell, settings)
   _require_features(settings, toolchain)
   functional = functionals.PSEUDO_FUNCTIONAL
   upf = pseudos.ensure(cell.elements, functional, settings.family, on_output, should_stop)
@@ -190,7 +221,7 @@ def compute(cell: P1Cell, reflections: List[HKL], settings: CalculationSettings,
                              qe_input.minimum_ecutrho(cell, reflections))
 
   os.makedirs(work_dir, exist_ok=True)
-  current = snapshot(cell, settings)
+  current = snapshot(cell, settings, spin.description)
   reason = restart_verdict(_load_snapshot(work_dir), current)
   if reason is None and not _has_qe_restart(work_dir):
     reason = "no restart data from the previous cycle"
@@ -200,6 +231,8 @@ def compute(cell: P1Cell, reflections: List[HKL], settings: CalculationSettings,
   restart_qe = reason is None
 
   pseudo_names = _stage(work_dir, upf)
+  z_valence = ({e: pseudo.z_valence(p) for e, p in upf.items()}
+               if spin.site_moments else None)
   companions = None
   if settings.family != "paw":
     companions = _stage(work_dir, {e: pseudos.companion(e, functional, settings.family)
@@ -210,10 +243,11 @@ def compute(cell: P1Cell, reflections: List[HKL], settings: CalculationSettings,
   if settings.partition == "dsds":
     adp_file = ADP_FILE
     _write(work_dir, ADP_FILE, qe_input.dsds_adp_text(cell))
-  _write(work_dir, PW_INPUT, qe_input.pw_input(cell, pseudo_names, settings, restart_qe))
+  _write(work_dir, PW_INPUT,
+         qe_input.pw_input(cell, pseudo_names, settings, restart_qe, spin, z_valence))
   _write(work_dir, "xharpy.in",
          qe_input.xharpy_input(cell, settings, HKL_FILE, table, STATE_FILE, companions,
-                               adp_file))
+                               adp_file, spin))
   _write(work_dir, HKL_FILE, qe_input.hkl_text(reflections))
   table_path = os.path.join(work_dir, table)
   if os.path.exists(table_path):
@@ -221,17 +255,18 @@ def compute(cell: P1Cell, reflections: List[HKL], settings: CalculationSettings,
 
   if on_output:
     on_output("XHARPy-QE: %d atoms in the cell, %d reflections, %s on %s %s datasets, "
-              "%s partition, cutoffs %.0f/%.0f Ry, %d thread(s)%s\n"
+              "%s partition, cutoffs %.0f/%.0f Ry, %s, %d thread(s)%s\n"
               % (len(cell.atoms), len(reflections), settings.functional,
                  functional.upper(), settings.family.upper(), settings.partition,
-                 settings.ecutwfc, settings.ecutrho, settings.threads,
+                 settings.ecutwfc, settings.ecutrho,
+                 spin.description, settings.thread_count,
                  "; restarting from the previous cycle" if restart_qe
                  else "; starting from scratch: " + reason))
   log = os.path.join(work_dir, name + ".xhqe.log")
 
   def run():
     process.run([toolchain.qe, "-in", PW_INPUT], cwd=work_dir, log_path=log,
-                env={"OMP_NUM_THREADS": str(settings.threads)},
+                env={"OMP_NUM_THREADS": str(settings.thread_count)},
                 on_output=on_output, should_stop=should_stop)
 
   try:
@@ -243,7 +278,8 @@ def compute(cell: P1Cell, reflections: List[HKL], settings: CalculationSettings,
     if on_output:
       on_output("XHARPy-QE: the restarted run failed; repeating it from scratch.\n")
     _discard_restart_data(work_dir)
-    _write(work_dir, PW_INPUT, qe_input.pw_input(cell, pseudo_names, settings, False))
+    _write(work_dir, PW_INPUT,
+           qe_input.pw_input(cell, pseudo_names, settings, False, spin, z_valence))
     try:
       run()
     except process.ProcessFailed as e:
@@ -252,4 +288,5 @@ def compute(cell: P1Cell, reflections: List[HKL], settings: CalculationSettings,
   _check_functional(log, settings)
   if not os.path.isfile(table_path):
     raise CalculationError("xharpy-qe.x finished without writing %s; see %s" % (table, log))
-  return Result(table_path, table_path + ".model.json", log, settings)
+  return Result(table_path, table_path + ".model.json", log, settings, spin.tot_magnetization,
+                spin.description)

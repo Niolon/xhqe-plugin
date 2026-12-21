@@ -13,7 +13,7 @@ import hybrid_GUI as ui
 from olexFunctions import OV
 
 from . import functionals
-from .settings import ACCURACY_CHOICES, FAMILY_CHOICES, PARTITION_CHOICES
+from .settings import ACCURACY_CHOICES, FAMILY_CHOICES, PARTITION_CHOICES, SPIN_CHOICES
 
 LABEL = 22   # % of the row for a label
 FIELD = 28   # % of the row for its field
@@ -44,12 +44,36 @@ HELP = {
     "k-points: 'gamma' runs at the Gamma point only, which suits most molecular "
     "crystals. Give three integers, such as 2 2 1, for a Monkhorst-Pack grid in "
     "small cells.\n\n"
-    "Threads: OpenMP threads used by xharpy-qe.x.\n\n"
+    "Threads: OpenMP threads used by xharpy-qe.x; auto uses every core.\n\n"
     "Each HAR cycle starts from the density, wavefunctions and partition of the "
     "previous cycle when the model only moved a little: same settings, same atoms "
     "and element types, same cell, and no atom moved by more than 0.3 A. "
     "Otherwise it starts from scratch, and the console says why. A restarted run "
     "that fails is repeated from scratch automatically."),
+  "Spin": (
+    "Closed shell: a spin-restricted calculation; a cell with an odd number of "
+    "electrons cannot be computed.\n\n"
+    "Unpaired electrons: a collinear spin-polarised SCF with the moment fixed to the "
+    "unpaired electrons per asymmetric unit times the asymmetric units in the cell, "
+    "i.e. the same moment everywhere (ferromagnetic alignment). Use 1 for a radical, "
+    "2 for a triplet and 0.5 for a radical on a twofold special position. The cell "
+    "total must be a whole number with the parity of the cell's electron count.\n\n"
+    "The line below the field shows the resulting count per unit cell, or in red "
+    "why the input is refused. With site moments the moments must roughly add up "
+    "to that count; a clear mismatch, typically an atom on a special position "
+    "counted as a whole one, is refused with the value to use.\n\n"
+    "Site moments: starting moments per atom, for broken-symmetry and "
+    "antiferromagnetic states; see the help of the table.\n\n"
+    "The total density of both spin channels is partitioned."),
+  "Site-Moments": (
+    "Starting moments: unpaired electrons on an atom of the asymmetric unit, signed "
+    "(e.g. Cu1 1, Cu2 -1). Blank = none. Only a starting guess. The info box of a "
+    "row lists common values for its elements.\n\n"
+    "Reversing elements: tick a symmetry element to put the opposite moment on its "
+    "images. It applies to all atoms alike; the only per-atom choice is the sign. "
+    "Greyed: no consistent order, or it maps an atom with a moment onto itself.\n\n"
+    "Net unpaired/ASU: 0 once anything is reversed. Only magnetic cells equal to "
+    "the unit cell; runs are slower (less symmetry)."),
   "Partition": (
     "Hirshfeld: stockholder partitioning with spherical pro-atoms. With PAW "
     "datasets these are all-electron valence atoms and the one-centre "
@@ -117,8 +141,8 @@ def _combo(key: str, label: str, choices, onchange: str = "") -> str:
                           width_label=LABEL, width_combo=FIELD)
 
 
-def _text(key: str, label: str, disabled: bool = False) -> str:
-  box = ui.textbox("XHQE_" + key, _get(key), _set(key))
+def _text(key: str, label: str, disabled: bool = False, refresh: bool = False) -> str:
+  box = ui.textbox("XHQE_" + key, _get(key), _set(key) + (" >> html.Update()" if refresh else ""))
   if disabled:
     box = box.replace('disabled="false"', 'disabled="true"')
   return '''
@@ -183,9 +207,146 @@ def _cycles_spin() -> str:
                          width_label=LABEL, width_spinbox=FIELD, min_value=1, max_value=100)
 
 
+def _heading(help_key: str, text: str) -> str:
+  """A sub-heading row inside the settings block."""
+  return _row(help_key, '\n  <td width="100%%" align="left"><i>%s</i></td>' % text)
+
+
+def _attr(text: str) -> str:
+  """Text safe inside a double-quoted HTML attribute."""
+  import html
+  return html.escape(text, quote=True)
+
+
+def _note(help_key: str, text: str, error: bool = False) -> str:
+  import html
+  text = html.escape(text)
+  if error:
+    text = '<font color="#c00000">%s</font>' % text
+  return _row(help_key, '\n  <td width="100%%" align="left">%s</td>' % text)
+
+
+def _moment_help(cell, row) -> str:
+  """Help key for one row of the moment grid: its info button shows the common
+  moments of the elements on that row before the general help of the table."""
+  from . import spin
+  elements = []
+  for _, rep in row:
+    element = cell.atoms[rep].element
+    if element not in elements and spin.moment_hint(element):
+      elements.append(element)
+  if not elements:
+    return "Site-Moments"
+  key = "Common-Moments-" + "-".join(elements)
+  blocks = ["<b>%s</b><br>%s" % (e, "<br>".join(_attr(part) for part in
+                                               spin.moment_hint(e).split("; ")))
+            for e in elements]
+  OV.SetVar(_help_var(key), "<br><br>".join(blocks)
+            + "<br><br><i>Unpaired electrons per atom (Bohr magnetons), as a starting guess.</i>")
+  return key
+
+
+def _help_html(text: str) -> str:
+  """Help boxes render HTML: keep the paragraphs and line breaks of the help text."""
+  import html
+  return html.escape(text, quote=False).replace("\n", "<br>")
+
+
+def _spin_check(cell, sites: bool) -> str:
+  """What the spin input gives for the unit cell, or why it is refused: the per
+  asymmetric unit count is easy to get wrong for atoms on special positions."""
+  from . import spin
+  try:
+    unpaired = float(OV.GetParam("snum.xharpyqe.unpaired_electrons", 0) or 0)
+    setup = spin.setup(cell, unpaired,
+                       OV.GetParam("snum.xharpyqe.site_moments", "") if sites else "",
+                       OV.GetParam("snum.xharpyqe.spin_flip_ops", "") if sites else "")
+  except (spin.SpinError, ValueError) as e:
+    return _note("Spin", str(e), error=True)
+  return _note("Spin", "Gives %d unpaired electron(s) per unit cell (%d asymmetric units)."
+               % (setup.tot_magnetization, cell.asu_count))
+
+
+def _spin_rows() -> str:
+  """Spin mode; the unpaired electrons for the polarised modes; for site moments a
+  table of starting moments and of the independent symmetry elements that may
+  reverse them, greyed out where no consistent order allows it."""
+  mode = str(OV.GetParam("snum.xharpyqe.spin_mode", "closed")).strip().lower()
+  first = _combo("spin_mode", "Spin", SPIN_CHOICES, _set("spin_mode") + " >> html.Update()")
+  if mode == "unpaired":
+    first += _text("unpaired_electrons", "Unpaired e/ASU", refresh=True)
+  elif mode == "sites":
+    first += _text("unpaired_electrons", "Net unpaired/ASU", refresh=True)
+  head = _row("Spin", first)
+  if mode not in ("unpaired", "sites"):
+    return head
+
+  from . import olex_model, spin
+  try:
+    cell = olex_model.current_cell()
+    if mode == "unpaired":
+      return head + _spin_check(cell, sites=False)
+    moments = spin.parse_site_moments(OV.GetParam("snum.xharpyqe.site_moments", ""), cell.labels)
+    elements = spin.elements(cell, moments)
+  except Exception as e:
+    return head + _note("Site-Moments", str(e), error=True)
+  rows = ""
+
+  # starting moments: a fixed grid of two atoms per row, padded so an odd last
+  # atom keeps its width; hydrogen only once it carries a moment
+  rows += _heading("Site-Moments", "Starting moments (Bohr magnetons; blank = none)")
+  shown = [(l, a) for l, a in zip(cell.labels, cell.representatives)
+           if cell.atoms[a].element != "H" or moments.get(l)]
+  cells = []
+  for label, rep in shown:
+    value = "%g" % moments[label] if moments.get(label) else ""
+    box = ui.textbox("XHQE_moment_%s" % label, value,
+                     "spy.XHARPyQE.set_moment('%s', html.GetValue('~name~')) >> html.Update()"
+                     % label)
+    hint = spin.moment_hint(cell.atoms[rep].element)
+    if hint:
+      hint = "%s: %s" % (cell.atoms[rep].element, hint)
+      box = box.replace('onleave=""', 'onleave="" hint="%s"' % _attr(hint), 1)
+    cells.append('\n  <td width="%d%%" align="right">%s&nbsp;&nbsp;</td>'
+                 '\n  <td width="%d%%" align="left">%s</td>' % (LABEL, label, FIELD, box))
+  filler = '\n  <td width="%d%%"></td>\n  <td width="%d%%"></td>' % (LABEL, FIELD)
+  for i in range(0, len(cells), 2):
+    pair = cells[i:i + 2]
+    rows += _row(_moment_help(cell, shown[i:i + 2]),
+                 *(pair + [filler] * (2 - len(pair))))
+
+  # independent symmetry elements; a stored choice that became unavailable is dropped
+  stored = str(OV.GetParam("snum.xharpyqe.spin_flip_ops", "") or "").strip()
+  chosen = set(spin.parse_generators(stored, cell)) if stored else set()
+  dropped = [e for e in elements if e.index in chosen and not e.available]
+  if dropped:
+    chosen -= {e.index for e in dropped}
+    OV.SetParam("snum.xharpyqe.spin_flip_ops",
+                "; ".join(cell.operation_labels[k] for k in sorted(chosen)))
+  if not elements:
+    return (head + _spin_check(cell, sites=True) + rows
+            + _heading("Site-Moments", "No symmetry element can reverse the spins (P1)"))
+  rows += _heading("Site-Moments", "Symmetry elements that reverse the spins "
+                   "(applied to all atoms; greyed: not possible here)")
+  for number, e in enumerate(elements, start=1):
+    text = "%s&nbsp;&nbsp;&nbsp;%s" % (e.name, e.label.replace(",", ", "))
+    if not e.available:
+      text += "&nbsp;&nbsp;&nbsp;(%s%s)" % (e.reason, "; unticked" if e in dropped else "")
+    check = ui.labeled_checkbox(
+      "XHQE_reverse_%d" % number, text,
+      "true" if e.index in chosen else "false",
+      "spy.XHARPyQE.set_reversing(%d, True) >> html.Update()" % number,
+      "spy.XHARPyQE.set_reversing(%d, False) >> html.Update()" % number,
+      width=2 * (LABEL + FIELD) - 1)
+    if not e.available:
+      check = check.replace('disabled="false"', 'disabled="true"')
+    rows += _row("Site-Moments", check)
+  return head + _spin_check(cell, sites=True) + rows
+
+
 def settings_block() -> str:
   for key, text in HELP.items():
-    OV.SetVar(_help_var(key), text)
+    OV.SetVar(_help_var(key), _help_html(text))
   family = str(OV.GetParam("snum.xharpyqe.family", "nc"))
   recommended = bool(OV.GetParam("snum.xharpyqe.recommended_cutoffs", True))
   iterative = str(_nsa2_value("full_HAR", False)).lower() == "true"
@@ -207,6 +368,7 @@ def settings_block() -> str:
            _text("ecutwfc", "Wavefunction (Ry)", disabled=recommended),
            _text("ecutrho", "Density (Ry)", disabled=recommended))
     + _row("SCF-Options", _text("kpoints", "k-points"), _text("threads", "Threads"))
+    + _spin_rows()
     + _row("Partition",
            _combo("partition", "Partition", PARTITION_CHOICES),
            _combo("accuracy_mode", "Accuracy", ACCURACY_CHOICES))

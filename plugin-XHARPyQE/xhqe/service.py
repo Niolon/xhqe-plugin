@@ -33,6 +33,19 @@ def _print(text: str) -> None:
     pass
 
 
+def _requested_charge() -> int:
+  """The Charge field of the NoSpherA2 panel, which also drives this calculation."""
+  try:
+    from variableFunctions import nsa2_get_param
+    value = nsa2_get_param("charge", 0)
+  except ImportError:
+    value = OV.GetParam("snum.NoSpherA2.charge", 0)
+  try:
+    return int(float(str(value or 0).strip() or 0))
+  except ValueError:
+    return 0
+
+
 def _should_stop() -> bool:
   return bool(OV.GetVar("stop_current_process", False))
 
@@ -69,6 +82,7 @@ class Service:
       raise binaries.InstallError("XHARPy-QE executables are not installed; run spy.XHARPyQE.install()")
     settings = self.settings()
     cell, reflections = olex_model.current_structure(settings.d_min_margin)
+    calculation.require_neutral(cell, _requested_charge())
     name = OV.FileName()
     work_dir = os.path.join(OV.FilePath(), "olex2", "XHARPyQE")
     result = calculation.compute(cell, reflections, settings, toolchain,
@@ -78,7 +92,8 @@ class Service:
     shutil.copyfile(result.table, target)
     if os.path.isfile(result.metadata):
       shutil.copyfile(result.metadata, target + ".model.json")
-    run = refine_details.record(result.settings, toolchain.name, datetime.datetime.now(), target)
+    run = refine_details.record(result.settings, toolchain.name, datetime.datetime.now(), target,
+                                result.unpaired, result.spin)
     refine_details.save(refine_details_path(target), run)
     report = os.path.join(OV.FilePath(), "%s_XHARPy-QE_citations.txt" % name)
     with open(report, "w", encoding="utf-8") as f:

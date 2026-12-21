@@ -44,11 +44,11 @@ def describes(data: dict, table: str) -> bool:
 
 
 def record(settings: CalculationSettings, package: str, when: datetime.datetime,
-           table: str) -> dict:
+           table: str, unpaired: int = 0, spin: str = "") -> dict:
   """What the CIF needs to know about one table calculation (settings as used)."""
   return {
     "table_sha256": _sha256(table),
-    **fields(settings, package, when),
+    **fields(settings, package, when, unpaired, spin),
   }
 
 
@@ -62,7 +62,7 @@ def rehash(data: dict, table: str) -> dict:
 # block) still says how it was made.
 HEADER_PREFIX = "NSA2_XHARPY."
 _HEADER_KEYS = ("package", "date", "functional", "family", "ecutwfc", "ecutrho",
-                "kpoints", "partition", "accuracy_mode")
+                "kpoints", "partition", "accuracy_mode", "unpaired_electrons", "spin")
 
 
 def header_lines(data: dict) -> List[str]:
@@ -90,6 +90,10 @@ def from_header(header: dict) -> dict:
       data[key] = float(found.get(key, 0))
     except ValueError:
       data[key] = 0.0
+  try:
+    data["unpaired_electrons"] = int(found.get("unpaired_electrons", 0))
+  except ValueError:
+    data["unpaired_electrons"] = 0
   k = str(found.get("kpoints", "gamma")).split()
   data["kpoints"] = [int(x) for x in k] if k and k[0].isdigit() else None
   data.setdefault("package", "?")
@@ -97,7 +101,10 @@ def from_header(header: dict) -> dict:
   return data
 
 
-def fields(settings: CalculationSettings, package: str, when: datetime.datetime) -> dict:
+def fields(settings: CalculationSettings, package: str, when: datetime.datetime,
+           unpaired: int = 0, spin: str = "") -> dict:
+  """`unpaired`: unpaired electrons of the whole cell; `spin`: the spin state as
+  spin.SpinSetup describes it (site moments, reversing operations)."""
   return {
     "package": package,
     "date": when.strftime("%Y-%m-%d %H:%M:%S"),
@@ -108,6 +115,8 @@ def fields(settings: CalculationSettings, package: str, when: datetime.datetime)
     "kpoints": list(settings.kpoints) if settings.kpoints else None,
     "partition": settings.partition,
     "accuracy_mode": settings.accuracy_mode,
+    "unpaired_electrons": unpaired,
+    "spin": spin,
   }
 
 
@@ -132,6 +141,16 @@ def _kpoints(data: dict, cif: bool) -> str:
   return ("Monkhorst-Pack grid %s" if cif else "a %s Monkhorst-Pack k-point grid") % grid
 
 
+def _spin(data: dict) -> str:
+  """CIF wording. Records from before spin support have no entry: they were closed-shell."""
+  if data.get("spin"):
+    return data["spin"]
+  n = int(data.get("unpaired_electrons") or 0)
+  if not n:
+    return "closed shell"
+  return "collinear spin-polarised, %d unpaired electron(s) per unit cell" % n
+
+
 def text(data: dict) -> str:
   """CIF text field (semicolon-delimited) for _olex2_refine_details."""
   functional = functionals.get(data["functional"])
@@ -153,6 +172,7 @@ def text(data: dict) -> str:
     "   CUTOFFS:          %.0f Ry (wavefunction), %.0f Ry (density)"
     % (data["ecutwfc"], data["ecutrho"]),
     "   K-POINTS:         %s" % _kpoints(data, cif=True),
+    "   SPIN:             %s" % _spin(data),
     "   PARTITIONING:     %s" % dict(PARTITION_CHOICES)[data["partition"]],
     "   ACCURACY:         %s" % dict(ACCURACY_CHOICES)[data["accuracy_mode"]],
   ]
@@ -211,17 +231,20 @@ def report(data: dict, structure: str) -> str:
             "reflections, weighted with the isotropic displacement parameters of the "
             "current model",
   }[data["partition"]]
+  spin = ("" if _spin(data) == "closed shell" else
+          " The SCF was %s; the total density of both spin channels was partitioned."
+          % _spin(data))
   methods = (
     "Aspherical atomic form factors were calculated with XHARPy-QE %s (%s) and used in a "
     "Hirshfeld atom refinement with NoSpherA2 %s in Olex2 %s. The electron density of the "
     "complete unit cell was calculated by periodic plane-wave density functional theory "
     "with Quantum ESPRESSO %s, using %s, %s, plane-wave cutoffs of %.0f Ry for the "
-    "wavefunctions and %.0f Ry for the density, and %s. The density was partitioned into "
+    "wavefunctions and %.0f Ry for the density, and %s.%s The density was partitioned into "
     "atomic densities by %s (XHARPy-QE accuracy mode '%s'), and the atomic form factors "
     "were obtained as the Fourier transforms of the atomic densities."
     % (cite("xharpy"), data["package"], cite("nospherA2"), cite("olex2"),
        cite("qe2009", "qe2017"), xc, datasets, data["ecutwfc"], data["ecutrho"],
-       _kpoints(data, cif=False), partition, data["accuracy_mode"]))
+       _kpoints(data, cif=False), spin, partition, data["accuracy_mode"]))
   rule = "=" * 78
   return "\n".join([
     "XHARPy-QE: methods text and references for %s" % structure,
