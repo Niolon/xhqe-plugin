@@ -64,7 +64,7 @@ For computers without internet access, see
    is neutral. **Multiplicity** (2S + 1, for one molecule) may stay at 1;
    if it is larger, it must agree with the **Spin** setting below (Unpaired
    electrons = Multiplicity − 1, which is also the default), otherwise the
-   calculation stops with an explanation.
+   calculation stops with an explanation. Site moments ignore it.
 
 Each cycle restarts Quantum ESPRESSO and the partition from the previous one
 as long as the model only moved a little (same atoms and element types, same

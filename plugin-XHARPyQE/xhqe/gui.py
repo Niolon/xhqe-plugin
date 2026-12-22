@@ -102,11 +102,12 @@ HELP = {
     "XHARPy-QE uses the Charge field of the NoSpherA2 Properties: the unit cell must "
     "be neutral, so it must be 0. Multiplicity (2S + 1) describes one molecule: "
     "leave it at 1, or make it agree with Spin. Unpaired electrons takes "
-    "Multiplicity - 1 as its starting value; Closed shell and Site moments need "
-    "Multiplicity 1. A disagreement is shown in red below Spin and stops the "
-    "calculation."),
+    "Multiplicity - 1 as its starting value; Closed shell needs Multiplicity 1. "
+    "A disagreement is shown in red below Spin and stops the calculation. Site "
+    "moments ignore Multiplicity: the spin follows from the starting moments."),
   "Site-Moments": (
-    "Starting moments: unpaired electrons on an atom of the asymmetric unit, signed "
+    "Starting moments: unpaired electrons (Bohr magnetons) on an atom of the "
+    "asymmetric unit, signed "
     "(e.g. Cu1 1, Cu2 -1). Blank = none. Only a starting guess. The info box of a "
     "row lists common values for its elements. After editing the model, Update list "
     "reads the atoms and symmetry again; moments of deleted or renamed atoms are "
@@ -211,6 +212,23 @@ def _check(key: str, label: str, refresh: bool = False, width: int = 2 * (LABEL 
                              "spy.SetParam('snum.xharpyqe.%s', True)%s" % (key, update),
                              "spy.SetParam('snum.xharpyqe.%s', False)%s" % (key, update),
                              width=width)
+
+
+def _check_cell(key: str, label: str, refresh: bool = False, width: int = FIELD) -> str:
+  """A checkbox and its label inside one cell of exactly `width` %, so that the
+  checkbox (wider than the 1% cell labeled_checkbox gives it) cannot push the
+  cells to its right out of line with the rows above and below."""
+  update = " >> html.Update()" if refresh else ""
+  box = ui.checkbox("XHQE_" + key, label, _get(key),
+                    "spy.SetParam('snum.xharpyqe.%s', True)%s" % (key, update),
+                    "spy.SetParam('snum.xharpyqe.%s', False)%s" % (key, update))
+  return """
+  <td width="%d%%" align="left">
+    <table border="0" width="100%%" cellpadding="0" cellspacing="0"><tr>
+      <td width="1%%" align="left">%s</td>
+      <td align="left"><b>%s </b></td>
+    </tr></table>
+  </td>""" % (width, box, label)
 
 
 def _caption(text: str) -> str:
@@ -399,7 +417,7 @@ def _spin_rows() -> str:
 
   # starting moments: a fixed grid of two atoms per row, padded so an odd last
   # atom keeps its width; hydrogen only once it carries a moment
-  rows += _heading("Site-Moments", "Starting moments (Bohr magnetons; blank = none)")
+  rows += _heading("Site-Moments", "Starting moments")
   shown = [(l, a) for l, a in zip(cell.labels, cell.representatives)
            if cell.atoms[a].element != "H" or moments.get(l)]
   cells = []
@@ -431,8 +449,7 @@ def _spin_rows() -> str:
   if not elements:
     return (head + _spin_check(cell, sites=True) + rows
             + _heading("Site-Moments", "No symmetry element can reverse the spins (P1)"))
-  rows += _heading("Site-Moments", "Symmetry elements that reverse the spins "
-                   "(applied to all atoms; greyed: not possible here)")
+  rows += _heading("Site-Moments", "Symmetry elements that reverse the spins")
   for number, e in enumerate(elements, start=1):
     text = "%s&nbsp;&nbsp;&nbsp;%s" % (e.name, e.label.replace(",", ", "))
     if not e.available:
@@ -477,8 +494,7 @@ def _cutoff_row(family: str) -> str:
                                        + HELP["Explicit-Electrons"]
                                        + ("\n\n" + hint if hint else "")))
   return _row(key, _caption("Cutoffs/Basis"),
-              _check("recommended_cutoffs", "Use recommended", refresh=True,
-                     width=FIELD - 1),   # the checkbox itself takes a 1% cell
+              _check_cell("recommended_cutoffs", "Use recommended", refresh=True),
               _combo("dataset_quality", "Explicit electrons", QUALITY_CHOICES))
 
 

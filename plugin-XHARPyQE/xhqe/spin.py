@@ -164,7 +164,8 @@ def multiplicity_conflict(spin_mode: str, unpaired_electrons: float, multiplicit
 
   Multiplicity 1 is NoSpherA2's default and says nothing, so only a larger value
   is checked: it describes one molecule (2S + 1), i.e. the unpaired electrons per
-  asymmetric unit, and has no meaning for site moments."""
+  asymmetric unit. Site moments take the spin from the starting moments, so
+  Multiplicity is ignored there."""
   if multiplicity <= 1:
     return ""
   wanted = multiplicity - 1
@@ -175,9 +176,6 @@ def multiplicity_conflict(spin_mode: str, unpaired_electrons: float, multiplicit
     return ("NoSpherA2 Multiplicity %d means %d unpaired electron(s), but Unpaired e/ASU is %g. "
             "Make them agree (Multiplicity = unpaired electrons + 1) or set Multiplicity to 1."
             % (multiplicity, wanted, unpaired_electrons))
-  if spin_mode == "sites":
-    return ("NoSpherA2 Multiplicity is %d, but Site moments take the spin from the starting "
-            "moments. Set Multiplicity to 1." % multiplicity)
   return ""
 
 

@@ -183,7 +183,7 @@ class MultiplicityTest(unittest.TestCase):
     self.assertIn("(2 per asymmetric unit)", c("closed", 0.0, 3))
     self.assertEqual(c("unpaired", 2.0, 3), "")
     self.assertIn("Unpaired e/ASU is 1", c("unpaired", 1.0, 3))
-    self.assertIn("Site moments", c("sites", 0.0, 2))
+    self.assertEqual(c("sites", 0.0, 2), "")              # site moments ignore it
 
 
 class ThreadsTest(unittest.TestCase):
