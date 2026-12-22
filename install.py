@@ -98,7 +98,7 @@ def install_package(target, data_dir, package=None):
   if package is None:
     if binaries.find_toolchain(root):
       return binaries.find_toolchain(root)
-    return binaries.install_latest("Niolon/xharpy-qe", root)
+    return binaries.install_latest("Niolon/xharpyqe", root)
   if os.path.isdir(package):
     found = binaries.toolchain_at(package)
     if found is None:

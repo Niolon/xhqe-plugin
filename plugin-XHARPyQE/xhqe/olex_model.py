@@ -38,13 +38,17 @@ def p1_cell_from(xray_structure) -> P1Cell:
 
   atoms: List[CellAtom] = []
   representatives: List[int] = []
+  u_iso: List[float] = []
   masses = {}
   electrons = 0
+  charges: List[int] = []
   for index, sc in enumerate(scatterers):
     element = sc.element_symbol()
     if not element:
       raise StructureError("Cannot determine the element of %s (%s)." % (sc.label, sc.scattering_type))
-    orbit = xs.sym_equiv_sites(sc.site).coordinates()
+    equiv = xs.sym_equiv_sites(sc.site)
+    orbit = equiv.coordinates()
+    op_indices = list(equiv.sym_op_indices())
     # The representative must be the identity image: its column in the table is
     # this atom's form factor. Wrapping into the cell is a pure translation and
     # leaves form factors (taken about the atom's own position) unchanged.
@@ -52,9 +56,15 @@ def p1_cell_from(xray_structure) -> P1Cell:
     if any(abs(d - round(d)) > 1e-6 for d in first):
       raise StructureError("Unexpected symmetry orbit order for %s." % sc.label)
     representatives.append(len(atoms))
-    for site in orbit:
-      atoms.append(CellAtom(element, tuple(float(x) % 1.0 for x in site), index))
+    u_iso.append(float(sc.u_iso_or_equiv(xs.unit_cell())))
+    for site, op_index in zip(orbit, op_indices):
+      atoms.append(CellAtom(element, tuple(float(x) % 1.0 for x in site), index, int(op_index)))
     electrons += int(round(sc.electron_count())) * len(orbit)
+    try:
+      neutral = int(tiny_pse.table(element).atomic_number())
+    except Exception:
+      neutral = int(round(sc.electron_count()))
+    charges.append(neutral - int(round(sc.electron_count())))
     if element not in masses:
       try:
         masses[element] = float(tiny_pse.table(element).weight())
@@ -67,6 +77,14 @@ def p1_cell_from(xray_structure) -> P1Cell:
     representatives=tuple(representatives),
     electrons=electrons,
     masses=tuple(masses.items()),
+    asu_count=int(xs.space_group().order_z()),
+    operations=tuple((tuple(float(v) for v in op.r().as_double()),
+                      tuple(float(v) for v in op.t().as_double()))
+                     for op in (xs.space_group()(i) for i in range(xs.space_group().order_z()))),
+    operation_labels=tuple(xs.space_group()(i).as_xyz()
+                           for i in range(xs.space_group().order_z())),
+    u_iso=tuple(u_iso),
+    charges=tuple(charges),
   )
 
 
@@ -76,6 +94,11 @@ def p1_reflections(xray_structure, d_min: float) -> List[HKL]:
   full = miller.build_set(xray_structure.crystal_symmetry(), anomalous_flag=True,
                           d_min=d_min).expand_to_p1()
   return sorted(tuple(int(i) for i in hkl) for hkl in full.indices())
+
+
+def current_cell() -> P1Cell:
+  """The loaded structure as a P1 cell, without reflections (for the spin table)."""
+  return p1_cell_from(_adapter().xray_structure())
 
 
 def current_structure(d_min_margin: float = 0.02) -> Tuple[P1Cell, List[HKL]]:

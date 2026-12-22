@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "plugin-XHARPyQ
 from xhqe import (binaries, calculation, functionals, process, pseudo, qe_input,  # noqa: E402
                   refine_details, settings)
 from xhqe.crystal import CellAtom, P1Cell  # noqa: E402
+from xhqe import spin  # noqa: E402
 from xhqe.settings import CalculationSettings, SettingsError, from_params, parse_kpoints  # noqa: E402
 
 CUBE = ((10.0, 0.0, 0.0), (0.0, 10.0, 0.0), (0.0, 0.0, 10.0))
@@ -30,6 +31,29 @@ def water_pair() -> P1Cell:
     atoms.append(CellAtom(element, tuple(1.0 - v for v in x), index))
   return P1Cell(CUBE, tuple(atoms), ("O1", "H1", "H2"), (0, 2, 4), electrons=20,
                 masses=(("O", 15.999), ("H", 1.008)))
+
+
+class NeutralCellTest(unittest.TestCase):
+  def with_charges(self, charges):
+    import dataclasses
+    return dataclasses.replace(water_pair(), charges=charges)
+
+  def test_neutral_and_balanced_ions_pass(self):
+    calculation.require_neutral(water_pair())
+    # O2- and two H+ per molecule: ionic types that balance are fine
+    cell = self.with_charges((-2, 1, 1))
+    self.assertEqual(cell.net_charge, 0)
+    calculation.require_neutral(cell)
+
+  def test_net_charge_is_refused(self):
+    cell = self.with_charges((0, 1, 0))         # H1+ on both images: +2 per cell
+    self.assertEqual(cell.net_charge, 2)
+    with self.assertRaisesRegex(calculation.CalculationError, r"net charge of \+2.*H1 \+1"):
+      calculation.require_neutral(cell)
+
+  def test_requested_charge_is_refused(self):
+    with self.assertRaisesRegex(calculation.CalculationError, "Charge is -1"):
+      calculation.require_neutral(water_pair(), -1)
 
 
 class SettingsTest(unittest.TestCase):
@@ -77,8 +101,8 @@ class InputTest(unittest.TestCase):
       qe_input.pw_input(water_pair(), {"O": "O.UPF"}, CalculationSettings(), False)
 
   def test_xharpy_input_maps_labels_to_representatives(self):
-    text = qe_input.xharpy_input(water_pair(), CalculationSettings(), "x.hkl", "w.tscb", "p.state",
-                                 {"O": "O.xae", "H": "H.xae"})
+    text = qe_input.xharpy_input(water_pair(), CalculationSettings(partition="embis_fixed_core"),
+                                 "x.hkl", "w.tscb", "p.state", {"O": "O.xae", "H": "H.xae"})
     self.assertIn("scatterer_labels = 'O1 H1 H2'", text)
     self.assertIn("scatterer_atom_indices = '1 3 5'", text)
     self.assertIn("output_format = 'tscb'", text)
@@ -86,6 +110,24 @@ class InputTest(unittest.TestCase):
     hirshfeld = qe_input.xharpy_input(water_pair(), CalculationSettings(partition="hirshfeld"),
                                       "x.hkl", "w.tscb", "p.state", {"O": "O.xae", "H": "H.xae"})
     self.assertNotIn("partition_state", hirshfeld)
+
+  def test_threads_default_to_all_cores(self):
+    self.assertEqual(CalculationSettings().threads, 0)
+    self.assertEqual(CalculationSettings().thread_count, os.cpu_count() or 1)
+    for text, value in (("auto", 0), ("", 0), ("6", 6), (" 2 ", 2)):
+      self.assertEqual(settings.parse_threads(text), value)
+    with self.assertRaises(SettingsError):
+      settings.parse_threads("many")
+
+  def test_default_partition_is_hirshfeld(self):
+    self.assertEqual(CalculationSettings().partition, "hirshfeld")
+    self.assertEqual(settings.PARTITIONS[0], "hirshfeld")
+
+  def test_conv_thr_scales_with_the_atoms(self):
+    self.assertEqual(CalculationSettings().conv_thr_per_atom, 1e-7)
+    text = qe_input.pw_input(water_pair(), {"O": "O.UPF", "H": "H.UPF"},
+                             CalculationSettings(conv_thr_per_atom=1e-8), False)
+    self.assertIn("conv_thr = 6.0000000000d-08", text)
 
   def test_minimum_ecutrho(self):
     # 10 A axis, |h| = 12 -> d = 0.83 A; G = 2 pi h / a in bohr^-1, ecutrho = G^2 Ry
@@ -265,10 +307,270 @@ class CalculationTest(unittest.TestCase):
         self.compute(cell=odd)
     self.assertEqual(self.calls, [])
 
+  def _cell(self, electrons, asu_count):
+    pair = water_pair()
+    return P1Cell(pair.cell_vectors, pair.atoms, pair.labels, pair.representatives,
+                  electrons, pair.masses, asu_count=asu_count)
+
+  def test_unpaired_electrons_per_cell(self):
+    s = lambda n: CalculationSettings(spin_mode="unpaired", unpaired_electrons=n)
+    self.assertEqual(calculation.unpaired_in_cell(self._cell(20, 2), s(0)), 0)
+    self.assertEqual(calculation.unpaired_in_cell(self._cell(22, 2), s(1)), 2)
+    self.assertEqual(calculation.unpaired_in_cell(self._cell(21, 2), s(0.5)), 1)
+    for electrons, asu, n in ((21, 2, 0), (21, 1, 0.5), (20, 1, 1), (2, 2, 2)):
+      with self.assertRaises(calculation.CalculationError):
+        calculation.unpaired_in_cell(self._cell(electrons, asu), s(n))
+    with self.assertRaisesRegex(calculation.CalculationError, "Unpaired electrons under Spin"):
+      calculation.unpaired_in_cell(self._cell(21, 2), CalculationSettings())
+    # only the selected mode counts: closed shell ignores a leftover value
+    self.assertEqual(calculation.unpaired_in_cell(
+      self._cell(20, 2), CalculationSettings(unpaired_electrons=1)), 0)
+    with self.assertRaises(SettingsError):
+      CalculationSettings(spin_mode="radical").validated()
+    with self.assertRaises(SettingsError):
+      CalculationSettings(unpaired_electrons=-1).validated()
+
+  def test_open_shell_runs_spin_polarised_and_spin_changes_start_cold(self):
+    cell = self._cell(22, 2)
+    with mock.patch.object(process, "run", self.fake_run):
+      result = self.compute(cell=cell, spin_mode="unpaired", unpaired_electrons=1)
+    pw = self.calls[-1][3]
+    self.assertIn("nspin = 2", pw)
+    self.assertIn("tot_magnetization = 2", pw)
+    self.assertEqual(result.unpaired, 2)
+    with mock.patch.object(process, "run", self.fake_run):
+      self.compute(cell=self._cell(20, 2))
+    pw = self.calls[-1][3]
+    self.assertNotIn("nspin", pw)
+    self.assertNotIn("startingpot", pw)   # the spin changed: no restart
+
+  def test_spin_in_cif_text_and_header(self):
+    path = os.path.join(self.tmp, "t.tscb")
+    open(path, "wb").close()
+    when = datetime.datetime(2026, 12, 21)
+    rec = refine_details.record(CalculationSettings(), "pkg", when, path, 2)
+    self.assertIn("SPIN:             collinear spin-polarised, 2 unpaired", refine_details.text(rec))
+    self.assertIn("The SCF was collinear spin-polarised, 2 unpaired",
+                  " ".join(refine_details.report(rec, "t").split()))
+    header = dict(l.split(": ", 1) for l in refine_details.header_lines(rec))
+    self.assertEqual(refine_details.from_header({k.upper(): v for k, v in header.items()})
+                     ["unpaired_electrons"], 2)
+    afm = dict(rec, spin="collinear spin-polarised, net 0 unpaired electron(s) per unit cell; "
+                         "reversed by -x,-y,-z")
+    self.assertIn("SPIN:             collinear spin-polarised, net 0", refine_details.text(afm))
+    old = refine_details.record(CalculationSettings(), "pkg", when, path)
+    old.pop("unpaired_electrons")
+    self.assertIn("SPIN:             closed shell", refine_details.text(old))
+    self.assertNotIn("spin-polarised", refine_details.report(old, "t"))
+
+  def _qe_exe(self, content: bytes):
+    path = os.path.join(self.tmp, "xharpy-qe.x")
+    with open(path, "wb") as f:
+      f.write(content)
+    self.toolchain = binaries.Toolchain(self.tmp, path, "ps.exe", "oncv.exe")
+
+  def test_dsds_is_refused_by_executables_that_predate_it(self):
+    self._qe_exe(b"\0partition_state_file\0")
+    with mock.patch.object(process, "run", self.fake_run):
+      with self.assertRaises(calculation.CalculationError):
+        self.compute(partition="dsds")
+    self.assertEqual(self.calls, [])
+
+  def test_dsds_always_uses_model_adps(self):
+    self._qe_exe(b"\0dsds_adp_file\0")
+    pair = water_pair()
+    cell = P1Cell(pair.cell_vectors, pair.atoms, pair.labels, pair.representatives,
+                  pair.electrons, pair.masses, tuple(0.02 for _ in pair.labels))
+    with mock.patch.object(process, "run", self.fake_run):
+      self.compute(cell=cell, partition="dsds")
+    self.assertIn("partition = 'dsds'", self.xharpy_in)
+    self.assertIn("dsds_adp_file = 'dsds.adp'", self.xharpy_in)
+    with open(os.path.join(self.work, "dsds.adp")) as f:
+      rows = [l.split()[:2] for l in f if not l.startswith("#")]
+    self.assertEqual(rows, [[str(i + 1), "0.020000"] for i in pair.representatives])
+    with mock.patch.object(process, "run", self.fake_run):
+      self.compute(cell=cell, partition="mbis")
+    self.assertNotIn("dsds_adp_file", self.xharpy_in)
+
+  def test_embis_needs_paw(self):
+    with self.assertRaises(SettingsError):
+      CalculationSettings(partition="embis", family="nc").validated()
+    CalculationSettings(partition="embis", family="paw", functional="pbe").validated()
+
   def test_paw_writes_no_reconstruction_keys(self):
     with mock.patch.object(process, "run", self.fake_run):
       self.compute(family="paw")
     self.assertNotIn("nonpaw_mode", self.xharpy_in)
+
+
+IDENTITY = ((1, 0, 0, 0, 1, 0, 0, 0, 1), (0.0, 0.0, 0.0))
+INVERSION = ((-1, 0, 0, 0, -1, 0, 0, 0, -1), (0.0, 0.0, 0.0))
+
+
+def centrosymmetric_pair(electrons=20) -> P1Cell:
+  """water_pair with its symmetry: images alternate identity / inversion."""
+  pair = water_pair()
+  atoms = tuple(CellAtom(a.element, a.frac, a.asym_index, i % 2) for i, a in enumerate(pair.atoms))
+  return P1Cell(pair.cell_vectors, atoms, pair.labels, pair.representatives, electrons,
+                pair.masses, asu_count=2, operations=(IDENTITY, INVERSION),
+                operation_labels=("x,y,z", "-x,-y,-z"))
+
+
+class SpinTest(unittest.TestCase):
+  def test_closed_shell_and_aligned(self):
+    cell = centrosymmetric_pair()
+    s = spin.setup(cell, 0)
+    self.assertFalse(s.polarised)
+    self.assertEqual([x.name for x in s.species], ["O", "H"])
+    s = spin.setup(centrosymmetric_pair(22), 1)
+    self.assertEqual((s.polarised, s.tot_magnetization, s.site_moments), (True, 2, False))
+
+  def test_antiferromagnetic_order_splits_species(self):
+    cell = centrosymmetric_pair()
+    for ops in ("1", "-x,-y,-z", " -X, -Y, -Z "):
+      s = spin.setup(cell, 1, "O1 0.5", ops)
+      self.assertEqual(s.tot_magnetization, 0)
+      self.assertTrue(s.polarised)
+      self.assertEqual([(x.name, x.moment) for x in s.species],
+                       [("O1", 0.5), ("O2", -0.5), ("H", 0.0)])
+      self.assertEqual(list(s.atom_species), [0, 1, 2, 2, 2, 2])
+      self.assertIn("reversed by -x,-y,-z", s.description)
+    pw = qe_input.pw_input(cell, {"O": "O.UPF", "H": "H.UPF"}, CalculationSettings(), False,
+                           s, {"O": 6.0, "H": 1.0})
+    self.assertIn("ntyp = 3", pw)
+    self.assertIn("tot_magnetization = 0", pw)
+    self.assertIn("starting_magnetization(1) = 8.3333333333d-02", pw)
+    self.assertIn("starting_magnetization(2) = -8.3333333333d-02", pw)
+    self.assertNotIn("starting_magnetization(3)", pw)
+    self.assertIn("  O2 ", pw.split("ATOMIC_POSITIONS")[1])
+    xin = qe_input.xharpy_input(cell, CalculationSettings(), "h", "t", "s",
+                                {"O": "O.xae", "H": "H.xae"}, None, s)
+    self.assertIn("reconstruction_file(3) = './pseudo/H.xae'", xin)
+    self.assertIn("reconstruction_file(2) = './pseudo/O.xae'", xin)
+
+  def test_broken_symmetry_within_the_asymmetric_unit(self):
+    s = spin.setup(centrosymmetric_pair(), 0, "O1 0.5, H1=-0.5")
+    self.assertEqual((s.polarised, s.tot_magnetization), (True, 0))
+    self.assertEqual([x.name for x in s.species], ["O1", "H1", "H"])
+
+  def test_errors(self):
+    cell = centrosymmetric_pair()
+    for args in ((0, "", "2"),            # flips without moments
+                 (0, "O1 1", "x,y,z"),    # the identity is no element
+                 (0, "O1 1", "3"),        # no such operation
+                 (0, "O1 1", "x,-y,z"),   # not in the group
+                 (0, "X9 1", ""),         # no such atom
+                 (0, "O1", ""),           # unpaired token
+                 (0, "O1 up", "")):
+      with self.assertRaises(spin.SpinError):
+        spin.setup(cell, *args)
+    with self.assertRaises(spin.SpinError):   # odd electrons, closed shell
+      spin.setup(centrosymmetric_pair(21), 0)
+
+  def test_moment_on_a_site_fixed_by_a_flipping_operation_is_refused(self):
+    cell = centrosymmetric_pair()
+    on_centre = P1Cell(cell.cell_vectors, (CellAtom("O", (0.0, 0.0, 0.0), 0, 0),),
+                       ("O1",), (0,), 8, cell.masses, asu_count=2,
+                       operations=cell.operations, operation_labels=cell.operation_labels)
+    with self.assertRaisesRegex(spin.SpinError, "special position"):
+      spin.setup(on_centre, 0, "O1 1", "1")
+
+  def test_magnetic_group_must_be_consistent(self):
+    two = ((-1, 0, 0, 0, 1, 0, 0, 0, -1), (0.0, 0.0, 0.0))
+    mirror = ((1, 0, 0, 0, -1, 0, 0, 0, 1), (0.0, 0.0, 0.0))
+    cell = P1Cell(((5, 0, 0), (0, 5, 0), (0, 0, 5)), (), (), (), 0,
+                  operations=(IDENTITY, two, INVERSION, mirror),
+                  operation_labels=("x,y,z", "-x,y,-z", "-x,-y,-z", "x,-y,z"))
+    spin.check_magnetic_group(cell, [1, 2])     # 2' -1' m: consistent
+    spin.check_magnetic_group(cell, [1, 3])     # 2' -1 m'
+    with self.assertRaises(spin.SpinError):
+      spin.check_magnetic_group(cell, [1])      # 2' alone: 2' x -1 = m must flip
+    with self.assertRaises(spin.SpinError):
+      spin.check_magnetic_group(cell, [1, 2, 3])
+
+
+class SymmetryElementTest(unittest.TestCase):
+  TWO = ((-1, 0, 0, 0, 1, 0, 0, 0, -1), (0.0, 0.0, 0.0))
+  MIRROR = ((1, 0, 0, 0, -1, 0, 0, 0, 1), (0.0, 0.0, 0.0))
+
+  def cell(self, ops, labels, atoms=(), names=("O1",)):
+    return P1Cell(((5, 0, 0), (0, 5, 0), (0, 0, 5)), tuple(atoms), names[:len(atoms)],
+                  tuple(range(len(atoms))), 8 * len(atoms), asu_count=len(ops),
+                  operations=tuple(ops), operation_labels=tuple(labels))
+
+  def test_elements_are_named_in_words(self):
+    screw = ((-1, 0, 0, 0, 1, 0, 0, 0, -1), (0.5, 0.5, 0.5))
+    glide = ((1, 0, 0, 0, -1, 0, 0, 0, 1), (0.5, 0.5, 0.5))
+    centring = ((1, 0, 0, 0, 1, 0, 0, 0, 1), (0.5, 0.5, 0.0))
+    self.assertEqual(spin.name(screw), "2(1) screw axis")
+    self.assertEqual(spin.name(glide), "glide plane")
+    self.assertEqual(spin.name(self.TWO), "2-fold axis")
+    self.assertEqual(spin.name(self.MIRROR), "mirror plane")
+    self.assertEqual(spin.name(INVERSION), "inversion centre")
+    self.assertEqual(spin.name(centring), "centring (1/2, 1/2, 0)")
+
+  def test_p2m_has_two_independent_elements_and_derived_flips(self):
+    c = self.cell((IDENTITY, self.TWO, INVERSION, self.MIRROR),
+                  ("x,y,z", "-x,y,-z", "-x,-y,-z", "x,-y,z"))
+    self.assertEqual(spin.generators(c), [1, 2])
+    self.assertEqual([e.symbol for e in spin.elements(c)], ["2", "-1"])
+    self.assertEqual(spin.flips_from_generators(c, [1, 2]), [1, 2])   # m keeps them
+    self.assertEqual(spin.flips_from_generators(c, [1]), [1, 3])      # 2' and m'
+    self.assertTrue(all(e.available for e in spin.elements(c)))
+
+  def test_threefold_axis_is_greyed_out(self):
+    three = ((0, -1, 0, 1, -1, 0, 0, 0, 1), (0.0, 0.0, 0.0))
+    three2 = ((-1, 1, 0, -1, 0, 0, 0, 0, 1), (0.0, 0.0, 0.0))
+    c = self.cell((IDENTITY, three, three2), ("x,y,z", "-y,x-y,z", "-x+y,-x,z"))
+    (e,) = spin.elements(c)
+    self.assertEqual((e.symbol, e.available), ("3", False))
+    self.assertIn("any consistent order", e.reason)
+    self.assertIsNone(spin.flips_from_generators(c, [1]))
+
+  def test_element_fixing_a_moment_carrying_atom_is_greyed_out(self):
+    on_centre = [CellAtom("O", (0.0, 0.0, 0.0), 0, 0)]
+    c = self.cell((IDENTITY, INVERSION), ("x,y,z", "-x,-y,-z"), on_centre)
+    self.assertTrue(spin.elements(c)[0].available)
+    (e,) = spin.elements(c, {"O1": 1.0})
+    self.assertFalse(e.available)
+    self.assertEqual(e.reason, "fixes O1 (special position)")
+    # on the twofold axis of P2/m only the twofold fixes it: the inversion stays
+    # available (reversing it reverses the mirror too, which leaves the atom alone)
+    axis = [CellAtom("O", (0.0, 0.3, 0.0), 0, 0)]
+    c = self.cell((IDENTITY, self.TWO, INVERSION, self.MIRROR),
+                  ("x,y,z", "-x,y,-z", "-x,-y,-z", "x,-y,z"), axis)
+    self.assertEqual([e.available for e in spin.elements(c, {"O1": 1.0})], [False, True])
+
+  def test_cell_moment_follows_the_site_moments(self):
+    pm1 = ((IDENTITY, INVERSION), ("x,y,z", "-x,-y,-z"))
+    # on the inversion centre the atom occurs once per cell; no per-ASU count is needed
+    centre = self.cell(*pm1, atoms=[CellAtom("Fe", (0.5, 0.5, 0.0), 0, 0)], names=("Fe1",))
+    self.assertEqual(spin.setup(centre, 0, "Fe1 4").tot_magnetization, 4)
+    self.assertEqual(spin.setup(centre, 7, "Fe1 4").tot_magnetization, 4)  # ignored
+    general = self.cell(*pm1, atoms=[CellAtom("O", (0.1, 0.2, 0.3), 0, 0),
+                                     CellAtom("O", (0.9, 0.8, 0.7), 0, 1)])
+    # a starting guess: 2 x 0.7 rounds to the nearest count that fits 16 electrons
+    self.assertEqual(spin.setup(general, 0, "O1 0.7").tot_magnetization, 2)
+    s = spin.setup(general, 0, "O1 -1")          # all reversed: the same state
+    self.assertEqual(s.tot_magnetization, 2)
+    self.assertEqual([x.moment for x in s.species], [1.0])
+    self.assertEqual(spin.setup(general, 0, "O1 1", "-x,-y,-z").tot_magnetization, 0)
+    with self.assertRaisesRegex(spin.SpinError, "need an even count"):
+      spin.setup(general, 0, "O1 0.5")             # 1 lies between 0 and 2
+
+  def test_moment_hints(self):
+    self.assertIn("high spin 4, low spin 0", spin.moment_hint("Fe"))
+    self.assertIn("4f", spin.moment_hint("Gd"))
+    self.assertEqual(spin.moment_hint("H"), "")
+    for text in spin.MOMENT_HINTS.values():
+      self.assertNotIn('"', text)
+
+  def test_anti_centring(self):
+    centring = ((1, 0, 0, 0, 1, 0, 0, 0, 1), (0.5, 0.5, 0.0))
+    c = self.cell((IDENTITY, centring), ("x,y,z", "x+1/2,y+1/2,z"))
+    (e,) = spin.elements(c)
+    self.assertEqual((e.symbol, e.available), ("centring", True))
+    self.assertEqual(spin.flips_from_generators(c, [1]), [1])
 
 
 class FunctionalsTest(unittest.TestCase):
@@ -363,6 +665,14 @@ class BinariesTest(unittest.TestCase):
     self.assertEqual(found.name, "xharpy-qe-0.1.0-abc-windows-x86_64")
     self.assertEqual(binaries.find_toolchain(root), found)
     self.assertEqual(binaries.toolchain_at(os.path.join(found.root, "bin")), found)
+
+  def test_supports_finds_option_across_read_blocks(self):
+    path = os.path.join(self.tmp, "exe")
+    with open(path, "wb") as f:
+      f.write(b"x" * ((1 << 22) - 5) + b"dsds_adp_file" + b"y" * 10)
+    self.assertTrue(binaries.supports(path, "dsds_adp_file"))
+    self.assertFalse(binaries.supports(path, "dsds_tshb_file"))
+    self.assertFalse(binaries.supports(os.path.join(self.tmp, "missing"), "dsds_adp_file"))
 
   def test_bad_checksum(self):
     with self.assertRaises(binaries.InstallError):
@@ -559,7 +869,7 @@ class FamilyTest(unittest.TestCase):
     text = "\n".join(settings.describe(CalculationSettings(family="uspp", functional="hcth407")))
     self.assertIn("Atomic datasets: Ultrasoft", text)
     self.assertIn("Functional: HCTH/407", text)
-    self.assertIn("Partition: Fixed-core EMBIS", text)
+    self.assertIn("Partition: Hirshfeld", text)
 
 
 if __name__ == "__main__":

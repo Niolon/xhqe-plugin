@@ -1,8 +1,8 @@
 snum{
   xharpyqe{
-    partition = embis_fixed_core
+    partition = hirshfeld
       .type = str
-      .help = "Partitioning of the crystal density: embis_fixed_core (Fixed-core EMBIS), mbis (MBIS), embis (EMBIS) or hirshfeld (Hirshfeld)"
+      .help = "Partitioning of the crystal density: hirshfeld (Hirshfeld), embis_fixed_core (Fixed-core EMBIS), mbis (MBIS), embis (EMBIS) or dsds (DSDS)"
     functional = r2scan
       .type = str
       .help = "SCF functional, best first in the functional benchmark: r2scan (R2SCAN, norm-conserving only), thfco (TH-FCO), thfc (TH-FC), th4 (TH4), hcth407 (HCTH/407), rpbe (RPBE), pbemol (PBEmol), olyp (OLYP), pbe (PBE)"
@@ -11,7 +11,7 @@ snum{
       .help = "Atomic datasets, generated with PBE: uspp (Ultrasoft pseudopotentials, PSLibrary) or nc (Norm-conserving pseudopotentials, ONCV), both with a matched all-electron reconstruction, or paw (PAW datasets)"
     accuracy_mode = work
       .type = str
-      .help = "Convergence of the MBIS/EMBIS fit: test (quick checks), work (refinement cycles) or publish (final cycles)"
+      .help = "Convergence of the MBIS/EMBIS fit and angular grid of the one-centre corrections: test (quick checks), work (refinement cycles) or publish (final cycles)"
     recommended_cutoffs = True
       .type = bool
       .help = "Use the largest cutoffs suggested by the atomic datasets instead of ecutwfc and ecutrho"
@@ -24,18 +24,30 @@ snum{
     kpoints = gamma
       .type = str
       .help = "k-point sampling: gamma (Gamma point only) or a Monkhorst-Pack grid such as 2 2 1"
-    conv_thr = 1e-8
+    conv_thr_per_atom = 1e-7
       .type = float
-      .help = "SCF convergence threshold in Ry"
+      .help = "SCF convergence threshold in Ry per atom of the unit cell; QE's conv_thr is this times the number of atoms"
     mixing_beta = 0.4
       .type = float
       .help = "SCF density mixing factor"
-    threads = 4
-      .type = int
-      .help = "OpenMP threads used by xharpy-qe.x"
+    spin_mode = closed
+      .type = str
+      .help = "closed (closed shell), unpaired (the same moment in every asymmetric unit) or sites (starting moments per atom, optionally reversed by symmetry elements)"
+    unpaired_electrons = 0
+      .type = float
+      .help = "Unpaired electrons per asymmetric unit, used by the unpaired spin mode; the cell moment is this times the asymmetric units in the cell. 0.5 suits a radical on a twofold special position. The sites mode takes the cell moment from the starting moments instead"
+    site_moments = ""
+      .type = str
+      .help = "Signed starting moments (Bohr magnetons) on asymmetric-unit atoms, e.g. 'Cu1 1 Cu2 -1'; blank puts no moment on any site"
+    spin_flip_ops = ""
+      .type = str
+      .help = "Independent symmetry elements that reverse the site moments (k = 0 magnetic order), as x,y,z strings separated by ';' or numbers from spy.XHARPyQE.symops(); set by the checkboxes of the site-moment table"
+    threads = auto
+      .type = str
+      .help = "OpenMP threads used by xharpy-qe.x: auto (all cores) or a number"
     diagnostics = False
       .type = bool
-      .help = "Write partition diagnostics and timings to the XHARPy-QE log"
+      .help = "Write detailed diagnostics, XH_* markers and internal timings to the XHARPy-QE log"
     d_min_margin = 0.02
       .type = float
       .help = "Fraction by which the table extends beyond the resolution of the data"
@@ -49,7 +61,7 @@ user{
     pseudo_dir = ""
       .type = str
       .help = "Folder for the generated atomic datasets; blank uses the Olex2 data folder"
-    release_repo = "Niolon/xharpy-qe"
+    release_repo = "Niolon/xharpyqe"
       .type = str
       .help = "GitHub repository that publishes the XHARPy-QE release packages"
   }

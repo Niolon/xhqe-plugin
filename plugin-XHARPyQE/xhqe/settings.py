@@ -5,6 +5,7 @@ phil parameters, the tests a dictionary.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Any, Callable, List, Optional, Tuple
 
@@ -12,9 +13,12 @@ from .functionals import BY_NAME, DEFAULT as DEFAULT_FUNCTIONAL, NAMES as FUNCTI
 
 # (value, display label); the order is the order shown in the GUI.
 FAMILY_CHOICES = (("uspp", "Ultrasoft"), ("nc", "Norm-conserving"), ("paw", "PAW"))
-PARTITION_CHOICES = (("embis_fixed_core", "Fixed-core EMBIS"), ("mbis", "MBIS"),
-                     ("embis", "EMBIS"), ("hirshfeld", "Hirshfeld"))
+PARTITION_CHOICES = (("hirshfeld", "Hirshfeld"), ("embis_fixed_core", "Fixed-core EMBIS"),
+                     ("mbis", "MBIS"), ("embis", "EMBIS"), ("dsds", "DSDS"))
 ACCURACY_CHOICES = (("test", "Test"), ("work", "Work"), ("publish", "Publish"))
+SPIN_CHOICES = (("closed", "Closed shell"), ("unpaired", "Unpaired electrons"),
+                ("sites", "Site moments"))
+SPIN_MODES = tuple(v for v, _ in SPIN_CHOICES)
 
 FAMILIES = tuple(v for v, _ in FAMILY_CHOICES)
 PARTITIONS = tuple(v for v, _ in PARTITION_CHOICES)
@@ -30,7 +34,7 @@ class SettingsError(ValueError):
 
 @dataclass(frozen=True)
 class CalculationSettings:
-  partition: str = "embis_fixed_core"
+  partition: str = "hirshfeld"
   functional: str = DEFAULT_FUNCTIONAL
   family: str = "nc"                               # atomic dataset type
   accuracy_mode: str = "work"
@@ -38,16 +42,28 @@ class CalculationSettings:
   ecutwfc: float = 40.0                            # used when recommended_cutoffs is off
   ecutrho: float = 200.0
   kpoints: Optional[Tuple[int, int, int]] = None   # None runs at Gamma
-  conv_thr: float = 1e-8
+  conv_thr_per_atom: float = 1e-7                 # Ry; QE conv_thr = this x atoms in the cell
   mixing_beta: float = 0.4
-  threads: int = 1
+  spin_mode: str = "closed"                        # closed, unpaired or sites (SPIN_CHOICES)
+  unpaired_electrons: float = 0.0                  # per asymmetric unit, unpaired mode only
+  site_moments: str = ""                           # "Cu1 1 Cu2 -1": signed starting moments
+  spin_flip_ops: str = ""                          # operations that reverse them (see spin.py)
+  threads: int = 0                                 # 0: all cores (auto)
   diagnostics: bool = False
   d_min_margin: float = 0.02
+
+  @property
+  def thread_count(self) -> int:
+    """OpenMP threads to run with: the setting, or every logical core for auto."""
+    return self.threads or os.cpu_count() or 1
 
   def validated(self) -> "CalculationSettings":
     problems: List[str] = []
     if self.partition not in PARTITIONS:
       problems.append("Unknown partition %r; choose %s" % (self.partition, _labels(PARTITION_CHOICES)))
+    elif self.partition == "embis" and self.family != "paw":
+      problems.append("EMBIS on the all-electron density requires PAW datasets; "
+                      "use Fixed-core EMBIS with %s" % dict(FAMILY_CHOICES).get(self.family, self.family))
     if self.functional not in FUNCTIONALS:
       problems.append("Unknown functional %r" % self.functional)
     if self.family not in FAMILIES:
@@ -61,8 +77,14 @@ class CalculationSettings:
       problems.append("The density cutoff must be at least 4 x the wavefunction cutoff")
     if self.kpoints is not None and any(k < 1 for k in self.kpoints):
       problems.append("k-point grid entries must be positive")
-    if self.threads < 1:
-      problems.append("Threads must be at least 1")
+    if self.spin_mode not in SPIN_MODES:
+      problems.append("Unknown spin mode %r; choose %s" % (self.spin_mode, _labels(SPIN_CHOICES)))
+    if not self.unpaired_electrons >= 0:
+      problems.append("Unpaired electrons must be zero or positive")
+    if not self.conv_thr_per_atom > 0:
+      problems.append("The SCF threshold per atom must be positive")
+    if self.threads < 0:
+      problems.append("Threads must be auto or at least 1")
     if problems:
       raise SettingsError("; ".join(problems))
     return self
@@ -78,7 +100,13 @@ def describe(s: CalculationSettings) -> List[str]:
     "Functional: " + (BY_NAME[s.functional].label if s.functional in BY_NAME else s.functional),
     "Cutoffs: " + cutoffs,
     "k-points: " + ("gamma" if s.kpoints is None else " ".join(map(str, s.kpoints))),
-    "Threads: %d" % s.threads,
+    "Spin: " + {"closed": "closed shell",
+                "unpaired": "%g unpaired electron(s) per asymmetric unit" % s.unpaired_electrons,
+                "sites": "site moments %s%s"
+                         % (s.site_moments or "(none)",
+                            "; reversed by " + s.spin_flip_ops if s.spin_flip_ops else "")
+                }.get(s.spin_mode, s.spin_mode),
+    "Threads: %s" % ("auto (%d)" % s.thread_count if not s.threads else s.threads),
     "Partition: " + label(PARTITION_CHOICES, s.partition),
     "Accuracy: " + label(ACCURACY_CHOICES, s.accuracy_mode),
   ]
@@ -101,6 +129,17 @@ def parse_kpoints(text: Any) -> Optional[Tuple[int, int, int]]:
   return grid
 
 
+def parse_threads(value) -> int:
+  """'auto', blank or 0 -> 0 (all cores); otherwise a thread count."""
+  text = str(value if value is not None else "").strip().lower()
+  if text in ("", "auto", "0", "all"):
+    return 0
+  try:
+    return max(0, int(float(text)))
+  except ValueError:
+    raise SettingsError("Threads must be auto or a number, not %r" % value)
+
+
 def from_params(get: Callable[[str, Any], Any]) -> CalculationSettings:
   d = CalculationSettings()
   return CalculationSettings(
@@ -112,9 +151,13 @@ def from_params(get: Callable[[str, Any], Any]) -> CalculationSettings:
     ecutwfc=float(get("ecutwfc", d.ecutwfc)),
     ecutrho=float(get("ecutrho", d.ecutrho)),
     kpoints=parse_kpoints(get("kpoints", "gamma")),
-    conv_thr=float(get("conv_thr", d.conv_thr)),
+    conv_thr_per_atom=float(get("conv_thr_per_atom", d.conv_thr_per_atom)),
     mixing_beta=float(get("mixing_beta", d.mixing_beta)),
-    threads=max(1, int(float(get("threads", d.threads) or 1))),
+    spin_mode=str(get("spin_mode", d.spin_mode) or d.spin_mode).strip().lower(),
+    unpaired_electrons=float(get("unpaired_electrons", d.unpaired_electrons) or 0),
+    site_moments=str(get("site_moments", d.site_moments) or "").strip(),
+    spin_flip_ops=str(get("spin_flip_ops", d.spin_flip_ops) or "").strip(),
+    threads=parse_threads(get("threads", d.threads)),
     diagnostics=_as_bool(get("diagnostics", d.diagnostics)),
     d_min_margin=float(get("d_min_margin", d.d_min_margin)),
   ).validated()

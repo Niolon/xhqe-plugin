@@ -60,6 +60,17 @@ def suggested_cutoffs(upf_path: str) -> Tuple[float, float]:
   return tuple(float(m.group(1).replace("d", "e").replace("D", "e")) for m in (wfc, rho))
 
 
+def z_valence(upf_path: str) -> float:
+  """Valence charge of a dataset (UPF v2 attribute, or the UPF v1 header line)."""
+  with open(upf_path, encoding="utf-8", errors="replace") as f:
+    head = f.read(1 << 16)
+  m = (re.search(r'z_valence\s*=\s*"\s*([0-9.eEdD+-]+)', head)
+       or re.search(r"([0-9.eEdD+-]+)\s+Z valence", head))
+  if not m:
+    raise PseudoError("%s states no valence charge." % os.path.basename(upf_path))
+  return float(m.group(1).replace("d", "e").replace("D", "e"))
+
+
 def recommended_cutoffs(upf_paths: Iterable[str]) -> Tuple[float, float]:
   """The largest suggestion over all datasets, rounded up to whole Ry."""
   pairs = [suggested_cutoffs(p) for p in upf_paths]

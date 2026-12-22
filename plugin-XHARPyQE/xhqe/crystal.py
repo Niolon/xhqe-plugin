@@ -17,6 +17,7 @@ class CellAtom:
   element: str
   frac: Vec3
   asym_index: int
+  op_index: int = 0                 # the space-group operation that made this image
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,19 @@ class P1Cell:
   representatives: Tuple[int, ...]  # zero-based index into atoms, one per label
   electrons: int                    # of the neutral cell
   masses: Tuple[Tuple[str, float], ...] = ()
+  u_iso: Tuple[float, ...] = ()     # A^2, one per label (U_iso or U_eq); empty if unknown
+  asu_count: int = 1                # asymmetric units in the cell (space-group order_z)
+  # space-group operations in cctbx order (op_index): rotation row-major, translation
+  operations: Tuple[Tuple[Tuple[float, ...], Tuple[float, ...]], ...] = ()
+  operation_labels: Tuple[str, ...] = ()   # the same as x,y,z strings
+  charges: Tuple[int, ...] = ()     # formal charge of each label's scattering type (Fe2+: 2)
+
+  @property
+  def net_charge(self) -> int:
+    """Formal charge of the whole cell from ionic scattering types; 0 when neutral."""
+    if not self.charges:
+      return 0
+    return sum(self.charges[atom.asym_index] for atom in self.atoms)
 
   @property
   def elements(self) -> List[str]:
