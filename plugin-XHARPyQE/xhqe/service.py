@@ -93,7 +93,7 @@ class Service:
     if os.path.isfile(result.metadata):
       shutil.copyfile(result.metadata, target + ".model.json")
     run = refine_details.record(result.settings, toolchain.name, datetime.datetime.now(), target,
-                                result.unpaired, result.spin)
+                                result.unpaired, result.spin, result.recipes)
     refine_details.save(refine_details_path(target), run)
     report = os.path.join(OV.FilePath(), "%s_XHARPy-QE_citations.txt" % name)
     with open(report, "w", encoding="utf-8") as f:

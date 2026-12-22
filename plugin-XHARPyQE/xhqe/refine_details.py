@@ -15,6 +15,7 @@ import os
 from typing import List
 
 from . import citations, functionals
+from .pseudo import effective_quality
 from .settings import ACCURACY_CHOICES, PARTITION_CHOICES, CalculationSettings
 
 ATOMIC_DATASETS = {   # CIF wording
@@ -44,11 +45,11 @@ def describes(data: dict, table: str) -> bool:
 
 
 def record(settings: CalculationSettings, package: str, when: datetime.datetime,
-           table: str, unpaired: int = 0, spin: str = "") -> dict:
+           table: str, unpaired: int = 0, spin: str = "", recipes: str = "") -> dict:
   """What the CIF needs to know about one table calculation (settings as used)."""
   return {
     "table_sha256": _sha256(table),
-    **fields(settings, package, when, unpaired, spin),
+    **fields(settings, package, when, unpaired, spin, recipes),
   }
 
 
@@ -61,8 +62,9 @@ def rehash(data: dict, table: str) -> dict:
 # so that a table copied away from its record (NoSpherA2's history, the runs
 # block) still says how it was made.
 HEADER_PREFIX = "NSA2_XHARPY."
-_HEADER_KEYS = ("package", "date", "functional", "family", "ecutwfc", "ecutrho",
-                "kpoints", "partition", "accuracy_mode", "unpaired_electrons", "spin")
+_HEADER_KEYS = ("package", "date", "functional", "family", "dataset_quality", "recipes",
+                "ecutwfc", "ecutrho", "kpoints", "partition", "accuracy_mode",
+                "unpaired_electrons", "spin")
 
 
 def header_lines(data: dict) -> List[str]:
@@ -102,14 +104,17 @@ def from_header(header: dict) -> dict:
 
 
 def fields(settings: CalculationSettings, package: str, when: datetime.datetime,
-           unpaired: int = 0, spin: str = "") -> dict:
+           unpaired: int = 0, spin: str = "", recipes: str = "") -> dict:
   """`unpaired`: unpaired electrons of the whole cell; `spin`: the spin state as
-  spin.SpinSetup describes it (site moments, reversing operations)."""
+  spin.SpinSetup describes it (site moments, reversing operations); `recipes`:
+  the atomic dataset recipe of each element ('O O-n-kjpaw_psl.1.0.0; H ...')."""
   return {
     "package": package,
     "date": when.strftime("%Y-%m-%d %H:%M:%S"),
     "functional": settings.functional,
     "family": settings.family,
+    "dataset_quality": effective_quality(settings.family, settings.dataset_quality),
+    "recipes": recipes,
     "ecutwfc": settings.ecutwfc,
     "ecutrho": settings.ecutrho,
     "kpoints": list(settings.kpoints) if settings.kpoints else None,
@@ -151,6 +156,10 @@ def _spin(data: dict) -> str:
   return "collinear spin-polarised, %d unpaired electron(s) per unit cell" % n
 
 
+def _quality(data: dict) -> str:
+  return data.get("dataset_quality") or "recommended"
+
+
 def text(data: dict) -> str:
   """CIF text field (semicolon-delimited) for _olex2_refine_details."""
   functional = functionals.get(data["functional"])
@@ -169,6 +178,13 @@ def text(data: dict) -> str:
     "   SOFTWARE:         XHARPy-QE %s" % data["package"],
     "   FUNCTIONAL:       %s" % functional.label,
     "   ATOMIC DATASETS:  %s" % ATOMIC_DATASETS[data["family"]],
+  ]
+  if _quality(data) != "recommended":
+    lines.append("   QUALITY:          PSLibrary %s quality" % _quality(data))
+  if data.get("recipes"):
+    lines += ["   RECIPES:          " + "\n                     ".join(
+      _wrap(data["recipes"], 78 - 21).split("\n"))]
+  lines += [
     "   CUTOFFS:          %.0f Ry (wavefunction), %.0f Ry (density)"
     % (data["ecutwfc"], data["ecutrho"]),
     "   K-POINTS:         %s" % _kpoints(data, cif=True),
@@ -220,6 +236,13 @@ def report(data: dict, structure: str) -> str:
             "matched all-electron reconstruction" % cite("pslibrary"),
     "paw": "PAW datasets generated from PSLibrary %s for PBE" % cite("pslibrary"),
   }[data["family"]]
+  tier = ("%s-quality " % _quality(data)
+          if data["family"] != "nc" and _quality(data) != "recommended" else "")
+  names = [entry.split()[-1] for entry in str(data.get("recipes") or "").split(";") if entry.strip()]
+  if names:
+    datasets += " (%srecipes %s)" % (tier, ", ".join(names))
+  elif tier:
+    datasets += " (%srecipes)" % tier
   partition = {
     "hirshfeld": "Hirshfeld partitioning %s with spherical pro-atom densities" % cite("hirshfeld"),
     "mbis": "the minimal basis iterative stockholder (MBIS) method %s" % cite("mbis"),

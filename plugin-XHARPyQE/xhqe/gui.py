@@ -13,7 +13,8 @@ import hybrid_GUI as ui
 from olexFunctions import OV
 
 from . import functionals
-from .settings import ACCURACY_CHOICES, FAMILY_CHOICES, PARTITION_CHOICES, SPIN_CHOICES
+from .settings import (ACCURACY_CHOICES, FAMILY_CHOICES, PARTITION_CHOICES, QUALITY_CHOICES,
+                       SPIN_CHOICES)
 
 LABEL = 22   # % of the row for a label
 FIELD = 28   # % of the row for its field
@@ -31,6 +32,27 @@ HELP = {
     "requires norm-conserving pseudopotentials. Functionals are sorted by their "
     "performance in the XHARPy-QE functional benchmark, best first. The SCF uses "
     "the selected functional on top of the PBE datasets."),
+  "Dataset-Quality": (
+    "Which PSLibrary recipes the Ultrasoft and PAW datasets are made from. "
+    "Norm-conserving (SPMS) has one recipe per element.\n\n"
+    "Recommended: the PSLibrary author's choice for each element.\n\n"
+    "High (semicore): more semicore shells in the valence and smaller core radii, "
+    "so higher cutoffs and slower runs (Fe: 71 instead of 46 Ry). Use it where the region close to the "
+    "nucleus matters, as with high-resolution data, or for elements whose "
+    "recommended recipe keeps a semicore shell in the core:\n"
+    "- Fe, Ni, Cu, Zn, Pd, Ag, Cd, Ir, Pt, Hg: the outer s and p semicore shell\n"
+    "- Hf to Au: the 4f shell\n"
+    "- Ce to Lu: the 4f shell, needed for a 4f moment\n"
+    "- Ge, As, Se, Br, Sb, Te, I: the filled d shell\n"
+    "The line below the selector names the elements of the current structure "
+    "that High changes.\n"
+    "For the other elements, the two recipes are the same or differ only in "
+    "version or construction details.\n\n"
+    "Low: softer recipes with fewer semicore states, for quick tests.\n\n"
+    "Elements without a recipe of the chosen quality use the recommended one. "
+    "Each quality is generated once and cached; changing it starts the next "
+    "cycle from scratch. The recipes used are listed in the console, the table "
+    "header and the CIF."),
   "Cutoffs": (
     "The plane-wave cutoffs set the size of the basis. Use recommended takes the "
     "largest cutoffs suggested by the "
@@ -67,10 +89,15 @@ HELP = {
   "Site-Moments": (
     "Starting moments: unpaired electrons on an atom of the asymmetric unit, signed "
     "(e.g. Cu1 1, Cu2 -1). Blank = none. Only a starting guess. The info box of a "
-    "row lists common values for its elements.\n\n"
+    "row lists common values for its elements. After editing the model, Update list "
+    "reads the atoms and symmetry again; moments of deleted or renamed atoms are "
+    "removed.\n\n"
     "Reversing elements: tick a symmetry element to put the opposite moment on its "
     "images. It applies to all atoms alike; the only per-atom choice is the sign. "
     "Greyed: no consistent order, or it maps an atom with a moment onto itself.\n\n"
+    "Antiferromagnetically coupled centres get opposite signs, within the asymmetric "
+    "unit or by a reversing element. A cell moment of 0 does not mean a "
+    "non-magnetic structure.\n\n"
     "Cell moment: the sum of the moments over the unit cell (an atom on a special "
     "position once, reversed images negative), rounded to a whole count that fits "
     "the electrons; 0 for an antiferromagnetic order. Only magnetic cells equal to "
@@ -239,11 +266,14 @@ def _moment_help(cell, row) -> str:
   if not elements:
     return "Site-Moments"
   key = "Common-Moments-" + "-".join(elements)
-  blocks = ["<b>%s</b><br>%s" % (e, "<br>".join(_attr(part) for part in
-                                               spin.moment_hint(e).split("; ")))
+  from .pseudo import quality_note
+  blocks = ["<b>%s</b><br>%s%s" % (e, "<br>".join(_attr(part) for part in
+                                                 spin.moment_hint(e).split("; ")),
+                                  "<br><i>%s</i>" % _attr(quality_note(e)) if quality_note(e) else "")
             for e in elements]
   OV.SetVar(_help_var(key), "<br><br>".join(blocks)
-            + "<br><br><i>Unpaired electrons per atom (Bohr magnetons), as a starting guess.</i>")
+            + "<br><br><i>Unpaired electrons per atom (2S, Bohr magnetons), as a starting "
+               "guess. Unreliable for metal-metal bonds and low oxidation states.</i>")
   return key
 
 
@@ -271,6 +301,31 @@ def _spin_check(cell, sites: bool) -> str:
                % (setup.tot_magnetization, cell.asu_count))
 
 
+def _tidy_spin_params(cell) -> str:
+  """Remove starting moments of atoms that were deleted or renamed, and reversing
+  elements the structure no longer has; a note says what was removed."""
+  from . import spin
+  notes = []
+  stored = str(OV.GetParam("snum.xharpyqe.site_moments", "") or "")
+  text, dropped, broken = spin.tidy_site_moments(stored, cell.labels)
+  if text != stored.strip():
+    OV.SetParam("snum.xharpyqe.site_moments", text)
+  if dropped:
+    notes.append("Removed the starting moments of %s: no longer in the model "
+                 "(deleted or renamed)." % ", ".join(dropped))
+  if broken:
+    notes.append("Ignored %s in the stored moments: no number given."
+                 % ", ".join("'%s'" % b for b in broken))
+  stored = str(OV.GetParam("snum.xharpyqe.spin_flip_ops", "") or "")
+  text, dropped = spin.tidy_generators(stored, cell)
+  if text != stored.strip():
+    OV.SetParam("snum.xharpyqe.spin_flip_ops", text)
+  if dropped:
+    notes.append("Unticked %s: not a symmetry element of this structure any more."
+                 % "; ".join(dropped))
+  return "".join(_note("Site-Moments", n) for n in notes)
+
+
 def _spin_rows() -> str:
   """Spin mode; the unpaired electrons per asymmetric unit; or, for site moments, a
   table of starting moments and of the independent symmetry elements that may
@@ -279,6 +334,9 @@ def _spin_rows() -> str:
   first = _combo("spin_mode", "Spin", SPIN_CHOICES, _set("spin_mode") + " >> html.Update()")
   if mode == "unpaired":
     first += _text("unpaired_electrons", "Unpaired e/ASU", refresh=True)
+  elif mode == "sites":
+    first += ui.button("XHQE_Update_Sites", "Update list", "html.Update()", width=LABEL + FIELD,
+                       hint="Read the atoms and symmetry of the current model again")
   head = _row("Spin", first)
   if mode not in ("unpaired", "sites"):
     return head
@@ -288,6 +346,8 @@ def _spin_rows() -> str:
     cell = olex_model.current_cell()
     if mode == "unpaired":
       return head + _spin_check(cell, sites=False)
+    # the model may have changed since the moments were set: drop what no longer fits
+    head += _tidy_spin_params(cell)
     moments = spin.parse_site_moments(OV.GetParam("snum.xharpyqe.site_moments", ""), cell.labels)
     elements = spin.elements(cell, moments)
   except Exception as e:
@@ -346,6 +406,22 @@ def _spin_rows() -> str:
   return head + _spin_check(cell, sites=True) + rows
 
 
+def _quality_hint() -> str:
+  """Which elements of the current model dataset quality High changes."""
+  from . import olex_model
+  from .pseudo import HIGH_ADDS
+  try:
+    elements = list(dict.fromkeys(a.element for a in olex_model.current_cell().atoms))
+  except Exception:
+    return ""
+  changed = ["%s (%s)" % (e, HIGH_ADDS[e]) for e in elements if e in HIGH_ADDS]
+  if not changed:
+    return _note("Dataset-Quality", "High adds no semicore shell for the elements of this "
+                                    "structure.")
+  return _note("Dataset-Quality", "High adds semicore shells for %s; the other elements "
+                                  "get the same shells." % ", ".join(changed))
+
+
 def settings_block() -> str:
   for key, text in HELP.items():
     OV.SetVar(_help_var(key), _help_html(text))
@@ -362,6 +438,9 @@ def settings_block() -> str:
          _combo("family", "Atomic datasets", FAMILY_CHOICES,
                 "spy.XHARPyQE.set_family(html.GetValue('~name~')) >> html.Update()"),
          _combo("functional", "Functional", usable))
+    + ("" if family == "nc" else
+       _row("Dataset-Quality", _combo("dataset_quality", "Dataset quality", QUALITY_CHOICES))
+       + _quality_hint())
     + _row("Cutoffs",
            _caption("Cutoffs/Basis"),
            _check("recommended_cutoffs", "Use recommended", refresh=True,

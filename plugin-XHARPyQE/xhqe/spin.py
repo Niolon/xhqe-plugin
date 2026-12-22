@@ -63,58 +63,105 @@ class SpinSetup:
     return any(s.moment for s in self.species)
 
 
-# Spin-only starting moments (unpaired electrons, Bohr magnetons) of common
-# oxidation and spin states, for the hint on each moment field. DFT moments come
-# out smaller where the bonding is covalent; these are only starting guesses.
+# Nominal spin magnetisations (2S, in Bohr magnetons: unpaired electrons) of
+# common oxidation and spin states, for the hint on each moment field. These are
+# not effective paramagnetic moments (no orbital or spin-orbit part), and DFT
+# moments come out smaller where the bonding is covalent or the spin delocalised:
+# only starting guesses for a collinear spin-polarised SCF. High and low spin
+# refer to an octahedral ligand field unless another geometry is named.
 MOMENT_HINTS = {
-  "Ti": "Ti(III) 1; Ti(IV) 0",
-  "V": "V(II) 3; V(III) 2; V(IV) 1; V(V) 0",
-  "Cr": "Cr(II) high spin 4, low spin 2; Cr(III) 3",
-  "Mn": "Mn(II) high spin 5, low spin 1; Mn(III) high spin 4, low spin 2; Mn(IV) 3",
-  "Fe": "Fe(II) high spin 4, low spin 0; Fe(III) high spin 5, low spin 1",
-  "Co": "Co(II) high spin 3, low spin 1; Co(III) low spin 0, high spin 4",
-  "Ni": "Ni(II) octahedral 2, square planar 0; Ni(III) 1",
-  "Cu": "Cu(II) 1; Cu(I) 0",
+  # 3d
+  "Sc": "Sc(III) 0; Sc(II) 1",
+  "Ti": "Ti(IV) 0; Ti(III) 1; Ti(II) 2",
+  "V": "V(V) 0; V(IV) 1; V(III) 2; V(II) 3; V(I) octahedral high spin 4, low spin 2",
+  "Cr": "Cr(VI) 0; Cr(V) 1; Cr(IV) 2; Cr(III) 3; Cr(II) octahedral high spin 4, low spin 2",
+  "Mn": "Mn(VII) 0; Mn(VI) 1; Mn(V) 2; Mn(IV) 3; Mn(III) octahedral high spin 4, low spin 2; "
+        "Mn(II) octahedral high spin 5, low spin 1; Mn(II) tetrahedral 5",
+  "Fe": "Fe(IV) octahedral high spin 4, low spin 2; "
+        "Fe(III) octahedral high spin 5, low spin 1; Fe(III) intermediate spin 3 (square pyramidal); "
+        "Fe(II) octahedral high spin 4, low spin 0; Fe(II) intermediate spin 2 (square planar); "
+        "Fe(II) tetrahedral 4; Fe(I) octahedral high spin 3, low spin 1; metallic about 2.2",
+  "Co": "Co(IV) octahedral high spin 5, low spin 1; Co(III) octahedral low spin 0, high spin 4; "
+        "Co(III) intermediate spin 2 (square planar); Co(II) octahedral high spin 3, low spin 1; "
+        "Co(II) tetrahedral 3; Co(I) 0 or 2 (depends on geometry); metallic about 1.6",
+  "Ni": "Ni(IV) 0; Ni(III) octahedral low spin 1, high spin 3; "
+        "Ni(II) octahedral or tetrahedral 2, square planar 0; Ni(I) 1; metallic about 0.6",
+  "Cu": "Cu(III) square planar 0; Cu(II) 1; Cu(I) 0",
   "Zn": "Zn(II) 0",
-  "Nb": "Nb(IV) 1; Nb(V) 0",
-  "Mo": "Mo(III) 3; Mo(IV) 2; Mo(V) 1; Mo(VI) 0",
-  "Tc": "Tc(IV) 3",
-  "Ru": "Ru(II) 0; Ru(III) 1 (low spin)",
-  "Rh": "Rh(II) 1; Rh(I), Rh(III) 0",
-  "Pd": "Pd(II) 0; Pd(III) 1",
+  # 4d
+  "Y": "Y(III) 0",
+  "Zr": "Zr(IV) 0; Zr(III) 1",
+  "Nb": "Nb(V) 0; Nb(IV) 1; Nb(III) 2",
+  "Mo": "Mo(VI) 0; Mo(V) 1; Mo(IV) 2, oxo complexes 0; Mo(III) 3; "
+        "Mo(II) octahedral low spin 2; Mo(II) dimers 0",
+  "Tc": "Tc(VII) 0; Tc(VI) 1; Tc(V) 2, oxo complexes 0; Tc(IV) 3",
+  "Ru": "Ru(VIII) 0; Ru(VI) 2; Ru(V) 3; Ru(IV) octahedral 2; Ru(III) octahedral 1; Ru(II) 0",
+  "Rh": "Rh(IV) 1; Rh(III) 0; Rh(II) 1 (dimers 0); Rh(I) square planar 0",
+  "Pd": "Pd(IV) 0; Pd(III) 1; Pd(II) square planar 0; Pd(I) 1",
   "Ag": "Ag(II) 1; Ag(I) 0",
-  "W": "W(V) 1; W(VI) 0",
-  "Re": "Re(IV) 3; Re(VI) 1",
-  "Os": "Os(III) 1; Os(II) 0",
-  "Ir": "Ir(IV) 1; Ir(III) 0",
-  "Pt": "Pt(II), Pt(IV) 0; Pt(III) 1",
-  "Au": "Au(II) 1; Au(I), Au(III) 0",
-  "Ce": "Ce(III) 1; Ce(IV) 0",
-  "Pr": "Pr(III) 2",
+  "Cd": "Cd(II) 0",
+  # 5d
+  "Hf": "Hf(IV) 0; Hf(III) 1",
+  "Ta": "Ta(V) 0; Ta(IV) 1; Ta(III) 2",
+  "W": "W(VI) 0; W(V) 1; W(IV) 2; W(III) 3",
+  "Re": "Re(VII) 0; Re(VI) 1; Re(V) 2, oxo complexes 0; Re(IV) 3; Re(III) octahedral 2 (dimers 0)",
+  "Os": "Os(VIII) 0; Os(V) 3; Os(IV) octahedral 2; Os(III) octahedral 1; Os(II) 0",
+  "Ir": "Ir(VI) 3; Ir(V) octahedral 2; Ir(IV) octahedral 1; Ir(III) 0; Ir(I) square planar 0",
+  "Pt": "Pt(IV) 0; Pt(III) 1; Pt(II) square planar 0; Pt(I) 1",
+  "Au": "Au(III) square planar 0; Au(II) 1; Au(I) 0",
+  "Hg": "Hg(II) 0; Hg(I) dimer 0",
+  # 4f
+  "La": "La(III) 0",
+  "Ce": "Ce(IV) 0; Ce(III) 1",
+  "Pr": "Pr(IV) 1; Pr(III) 2",
   "Nd": "Nd(III) 3",
-  "Sm": "Sm(III) 5",
-  "Eu": "Eu(II) 7; Eu(III) 6",
+  "Pm": "Pm(III) 4",
+  "Sm": "Sm(III) 5; Sm(II) 6",
+  "Eu": "Eu(III) 6; Eu(II) 7",
   "Gd": "Gd(III) 7",
-  "Tb": "Tb(III) 6",
+  "Tb": "Tb(IV) 7; Tb(III) 6",
   "Dy": "Dy(III) 5",
   "Ho": "Ho(III) 4",
   "Er": "Er(III) 3",
-  "Tm": "Tm(III) 2",
-  "Yb": "Yb(III) 1",
-  "U": "U(IV) 2; U(VI) 0",
+  "Tm": "Tm(III) 2; Tm(II) 1",
+  "Yb": "Yb(III) 1; Yb(II) 0",
+  "Lu": "Lu(III) 0",
+  # 5f
+  "Ac": "Ac(III) 0",
+  "Th": "Th(IV) 0",
+  "Pa": "Pa(V) 0; Pa(IV) 1",
+  "U": "U(VI) 0; U(V) 1; U(IV) 2; U(III) 3",
+  "Np": "Np(VII) 0; Np(VI) 1; Np(V) 2; Np(IV) 3; Np(III) 4",
+  "Pu": "Pu(VI) 2; Pu(V) 3; Pu(IV) 4; Pu(III) 5",
+  "Am": "Am(IV) 5; Am(III) 6",
+  "Cm": "Cm(IV) 6; Cm(III) 7",
+  # main-group radicals: heuristic, the spin is spread over neighbouring atoms
+  "B": "boron-centred radical about 0.3 to 1",
   "C": "organic radical: about 0.3 to 1 on the carbon atoms carrying it",
   "N": "nitroxide about 0.5 (rest on O); verdazyl or aminyl about 0.3 to 1",
-  "O": "O2 triplet 1 per O; nitroxide about 0.5; superoxide 0.5 per O",
+  "O": "O2 triplet 1 per O; nitroxide about 0.5; superoxide 0.5 per O; oxyl radical about 1",
+  "Si": "silyl radical about 1",
+  "P": "phosphorus-centred radical about 0.3 to 1",
   "S": "thiyl radical about 1",
+  "As": "arsenic-centred radical about 0.3 to 1",
+  "Se": "selenium-centred radical about 0.3 to 1",
+  "Te": "tellurium-centred radical about 0.3 to 1",
 }
 LANTHANIDES = ("Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb")
+ACTINIDES = ("Pa", "U", "Np", "Pu", "Am", "Cm")   # with 5f moments in common states
 
 
 def moment_hint(element: str) -> str:
-  """Common spin-only moments of an element, as a one-line hint; '' if none."""
+  """Common spin moments of an element, as a one-line hint; '' if none. La, Lu,
+  Ac and Th have no f moment in their usual states and get no f-shell note."""
   text = MOMENT_HINTS.get(element, "")
   if text and element in LANTHANIDES:
-    text += " (4f moment: needs an atomic dataset with 4f in the valence)"
+    text += (" (a 4f moment needs Ultrasoft or PAW with dataset quality High; the "
+             "recommended datasets keep 4f in the core; no norm-conserving datasets)")
+  elif text and element == "Cm":
+    text += " (no atomic datasets for Cm in any family yet)"
+  elif text and element in ACTINIDES:
+    text += " (5f in the valence with Ultrasoft and PAW; no norm-conserving datasets)"
   return text
 
 
@@ -129,13 +176,65 @@ def parse_site_moments(text: str, labels: Sequence[str]) -> Dict[str, float]:
   moments: Dict[str, float] = {}
   for label, value in zip(tokens[::2], tokens[1::2]):
     if label.lower() not in known:
-      raise SpinError("Site moments: no atom %s in the model" % label)
+      raise SpinError("Site moments: no atom %s in the model (deleted or renamed?); set "
+                      "the starting moments again in the XHARPy-QE settings" % label)
     try:
       moment = float(value)
     except ValueError:
       raise SpinError("Site moments: %r is not a number (atom %s)" % (value, label))
     moments[known[label.lower()]] = moment
   return moments
+
+
+def tidy_site_moments(text: str, labels: Sequence[str]) -> Tuple[str, List[str], List[str]]:
+  """The stored moments without what no longer fits: (kept text, labels of atoms no
+  longer in the model, entries without a usable number). The GUI applies this
+  before it draws the table."""
+  tokens = [t for t in re.split(r"[\s,;=:]+", str(text or "").strip()) if t]
+  known = {l.lower(): l for l in labels}
+  kept: List[str] = []
+  dropped: List[str] = []
+  broken: List[str] = []
+  i = 0
+  while i < len(tokens):
+    label = tokens[i]
+    value = tokens[i + 1] if i + 1 < len(tokens) else None
+    try:
+      moment = float(value) if value is not None else None
+    except ValueError:
+      moment = None
+    if moment is None:                       # no usable value: skip the label alone
+      broken.append(label)
+      i += 1
+      continue
+    if label.lower() in known:
+      if moment:
+        kept.append("%s %g" % (known[label.lower()], moment))
+    else:
+      dropped.append(label)
+    i += 2
+  return " ".join(kept), dropped, broken
+
+
+def tidy_generators(text: str, cell: P1Cell) -> Tuple[str, List[str]]:
+  """The stored reversing elements without those that are no independent symmetry
+  element of the current structure (space group or setting changed), and those."""
+  text = str(text or "").strip()
+  if not text:
+    return "", []
+  if re.fullmatch(r"[\d\s,]+", text):
+    try:
+      return "; ".join(cell.operation_labels[g] for g in parse_generators(text, cell)), []
+    except SpinError:
+      return "", [text]
+  labels = [_normalise_xyz(cell.operation_labels[g]) for g in generators(cell)]
+  kept: List[str] = []
+  dropped: List[str] = []
+  for t in text.split(";"):
+    if not t.strip():
+      continue
+    (kept if _normalise_xyz(t) in labels else dropped).append(t.strip())
+  return "; ".join(kept), dropped
 
 
 def _normalise_xyz(text: str) -> str:

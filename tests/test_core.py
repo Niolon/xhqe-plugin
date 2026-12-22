@@ -4,6 +4,7 @@
 """
 import datetime
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -147,13 +148,17 @@ class FakePseudos:
   def __init__(self, folder):
     self.folder = folder
 
-  def path(self, e, functional, family):
+  def path(self, e, functional, family, quality="recommended"):
     return os.path.join(self.folder, "%s.%s.%s.UPF" % (e, functional, family))
 
-  def companion(self, e, functional, family):
+  def companion(self, e, functional, family, quality="recommended"):
     return self.path(e, functional, family)[:-4] + ".xae"
 
-  def ensure(self, elements, functional, family, on_output=None, should_stop=None):
+  def recipe(self, e, functional, family, quality="recommended"):
+    return ""
+
+  def ensure(self, elements, functional, family, on_output=None, should_stop=None,
+             quality="recommended"):
     paths = {}
     for e in elements:
       paths[e] = self.path(e, functional, family)
@@ -162,6 +167,102 @@ class FakePseudos:
       with open(self.companion(e, functional, family), "w") as f:
         f.write("xae")
     return paths
+
+
+class DatasetQualityTest(unittest.TestCase):
+  LIST = ("element family quality recipe source\n"
+          "Fe paw high Fe-spn-kjpaw_psl.1.0.0 paw_ps_high.job\n"
+          "Fe paw low Fe-n-kjpaw_psl.1.0.0 paw_ps_low.job\n"
+          "Hf paw high Hf-spdfn-kjpaw_psl.1.0.0 paw_ps_high.job\n"
+          "Hf paw high Hf-spfn-kjpaw_psl.1.0.0 paw_ps_high.job\n"
+          "Au paw low Au-n-kjpaw_psl.1.0.0 paw_ps_low.job\n"
+          "Au paw low Au-spn-kjpaw_psl.1.0.1 paw_ps_low.job\n"
+          "W paw low W-spn-kjpaw_psl.1.0.0 paw_ps_low.job\n"
+          "W paw low W-spn-kjpaw_psl.1.0.1 paw_ps_low.job\n"
+          "H uspp high H-rrkjus_psl.1.0.0 us_ps_high.job\n")
+
+  def test_catalogue_and_choice(self):
+    cat = pseudo.parse_catalogue(self.LIST)
+    self.assertEqual(cat[("Fe", "paw", "high")], ["Fe-spn-kjpaw_psl.1.0.0"])
+    self.assertEqual(pseudo.choose_recipe(cat[("Hf", "paw", "high")], "high"),
+                     "Hf-spdfn-kjpaw_psl.1.0.0")              # most semicore
+    self.assertEqual(pseudo.choose_recipe(cat[("Au", "paw", "low")], "low"),
+                     "Au-n-kjpaw_psl.1.0.0")                  # fewest semicore
+    self.assertEqual(pseudo.choose_recipe(cat[("W", "paw", "low")], "low"),
+                     "W-spn-kjpaw_psl.1.0.1")                 # then the newest
+    self.assertEqual(pseudo.semicore_shells("H-rrkjus_psl.1.0.0"), 0)
+    self.assertNotIn(("Ca", "paw", "low"), cat)
+
+  def test_quality_notes(self):
+    self.assertIn("3s3p semicore shell in the valence", pseudo.quality_note("Fe"))
+    self.assertIn("5s5p and 4f semicore shells", pseudo.quality_note("Pt"))
+    self.assertIn("4f", pseudo.quality_note("Gd"))
+    for same in ("Ga", "In", "Co", "Mn", "La", "O", "H"):   # same shells in both tiers
+      self.assertEqual(pseudo.quality_note(same), "")
+
+  def test_nc_has_one_tier(self):
+    self.assertEqual(pseudo.effective_quality("nc", "high"), "recommended")
+    self.assertEqual(pseudo.effective_quality("paw", "high"), "high")
+    lib = pseudo.PseudoLibrary("/x", {})
+    self.assertTrue(lib.path("Fe", "pbe", "nc", "high").endswith("Fe.pbe.nc.recommended.UPF"))
+    self.assertTrue(lib.path("Fe", "pbe", "paw", "high").endswith("Fe.pbe.paw.high.UPF"))
+    self.assertEqual(lib.tier_recipe("Fe", "nc", "high"), "")
+
+  def test_recipe_from_log(self):
+    self.assertEqual(pseudo._recipe_from_log(
+      "x\nRecipe source: paw_ps_high.job : Fe-spn-kjpaw_psl.1.0.0\nRecipe source URL: u\n"),
+      "Fe-spn-kjpaw_psl.1.0.0")
+    self.assertEqual(pseudo._recipe_from_log("Recipe: 26_Fe_16_1.6_2.2_pbe_n_v1.0\n"),
+                     "26_Fe_16_1.6_2.2_pbe_n_v1.0")
+
+  def test_generation_uses_the_tier_recipe(self):
+    tmp = tempfile.mkdtemp()
+    self.addCleanup(shutil.rmtree, tmp)
+    lib = pseudo.PseudoLibrary(tmp, {"paw": "ps.exe"})
+    lib._catalogue = pseudo.parse_catalogue(self.LIST)
+    inputs, notes = [], []
+
+    def fake_run(cmd, cwd, log_path, env=None, on_output=None, should_stop=None):
+      with open(os.path.join(cwd, "pseudo.in")) as f:
+        text = f.read()
+      inputs.append(text)
+      prefix = re.search(r"prefix = '([^']+)'", text).group(1)
+      recipe = re.search(r"recipe = '([^']+)'", text)
+      with open(log_path, "w") as f:
+        f.write("Recipe source: job : %s\n" % (recipe.group(1) if recipe else "Ca-spn-kjpaw_psl.1.0.0"))
+      for ext in (".UPF", ".xae"):
+        open(os.path.join(cwd, prefix + ext), "w").close()
+
+    with mock.patch.object(pseudo.process, "run", fake_run):
+      lib.ensure(["Hf", "Ca"], "pbe", "paw", notes.append, quality="high")
+    self.assertIn("quality = 'high'\n  recipe = 'Hf-spdfn-kjpaw_psl.1.0.0'", inputs[0])
+    self.assertIn("quality = 'recommended'", inputs[1])
+    self.assertNotIn("recipe =", inputs[1])
+    self.assertTrue(any("no high-quality recipe for Ca" in n for n in notes))
+    self.assertEqual(lib.recipe("Hf", "pbe", "paw", "high"), "Hf-spdfn-kjpaw_psl.1.0.0")
+    self.assertEqual(lib.recipe("Ca", "pbe", "paw", "high"), "Ca-spn-kjpaw_psl.1.0.0")
+
+  def test_settings_and_record(self):
+    s = settings.from_params(lambda k, d: {"family": "paw", "functional": "pbe", "dataset_quality": "High"}.get(k, d))
+    self.assertEqual(s.dataset_quality, "high")
+    self.assertIn("Atomic datasets: PAW, high quality", settings.describe(s))
+    with self.assertRaises(settings.SettingsError):
+      settings.from_params(lambda k, d: {"dataset_quality": "best"}.get(k, d))
+    data = refine_details.fields(s, "0.2.1", datetime.datetime(2026, 12, 22), 0, "closed shell",
+                                 "Fe Fe-spn-kjpaw_psl.1.0.0; O O-n-kjpaw_psl.1.0.0")
+    self.assertEqual(data["dataset_quality"], "high")
+    self.assertIn("NSA2_XHARPY.recipes: Fe Fe-spn-kjpaw_psl.1.0.0; O O-n-kjpaw_psl.1.0.0",
+                  refine_details.header_lines(data))
+    data.update(partition="hirshfeld", accuracy_mode="work")
+    cif = refine_details.text(data)
+    self.assertIn("QUALITY:          PSLibrary high quality", cif)
+    self.assertIn("RECIPES:          Fe Fe-spn-kjpaw_psl.1.0.0;", cif)
+    self.assertTrue(all(len(l) <= 80 for l in cif.split("Please cite")[0].splitlines()))
+    self.assertIn("for PBE (high-quality recipes Fe-spn-kjpaw_psl.1.0.0, O-n-kjpaw_psl.1.0.0)",
+                  " ".join(refine_details.report(data, "x").split()))
+    nc = refine_details.fields(CalculationSettings(dataset_quality="high"), "0.2.1",
+                               datetime.datetime(2026, 12, 22))
+    self.assertEqual(nc["dataset_quality"], "recommended")
 
 
 class CalculationTest(unittest.TestCase):
@@ -541,6 +642,23 @@ class SymmetryElementTest(unittest.TestCase):
                   ("x,y,z", "-x,y,-z", "-x,-y,-z", "x,-y,z"), axis)
     self.assertEqual([e.available for e in spin.elements(c, {"O1": 1.0})], [False, True])
 
+  def test_stale_spin_settings_are_tidied(self):
+    # atoms deleted or renamed since the moments were set, a value lost by hand editing
+    self.assertEqual(spin.tidy_site_moments("Fe1 4 Fe2 -4 O1 0", ["Fe1", "O1", "Fe3"]),
+                     ("Fe1 4", ["Fe2"], []))
+    self.assertEqual(spin.tidy_site_moments("fe1 4 Fe2", ["Fe1", "Fe2"]),
+                     ("Fe1 4", [], ["Fe2"]))
+    self.assertEqual(spin.tidy_site_moments("Fe1 x Fe2 2", ["Fe1", "Fe2"]),
+                     ("Fe2 2", [], ["Fe1", "x"]))
+    # a reversing element the structure no longer has (space group changed)
+    pm1 = self.cell((IDENTITY, INVERSION), ("x,y,z", "-x,-y,-z"))
+    self.assertEqual(spin.tidy_generators("-x,-y,-z; x+1/2,y,z", pm1),
+                     ("-x,-y,-z", ["x+1/2,y,z"]))
+    self.assertEqual(spin.tidy_generators("1", pm1), ("-x,-y,-z", []))
+    self.assertEqual(spin.tidy_generators("4", pm1), ("", ["4"]))
+    with self.assertRaisesRegex(spin.SpinError, "deleted or renamed"):
+      spin.setup(pm1, 0, "Fe9 4")
+
   def test_cell_moment_follows_the_site_moments(self):
     pm1 = ((IDENTITY, INVERSION), ("x,y,z", "-x,-y,-z"))
     # on the inversion centre the atom occurs once per cell; no per-ASU count is needed
@@ -559,8 +677,12 @@ class SymmetryElementTest(unittest.TestCase):
       spin.setup(general, 0, "O1 0.5")             # 1 lies between 0 and 2
 
   def test_moment_hints(self):
-    self.assertIn("high spin 4, low spin 0", spin.moment_hint("Fe"))
+    self.assertIn("Fe(II) octahedral high spin 4, low spin 0", spin.moment_hint("Fe"))
     self.assertIn("4f", spin.moment_hint("Gd"))
+    self.assertIn("5f", spin.moment_hint("U"))
+    self.assertIn("no atomic datasets", spin.moment_hint("Cm"))
+    for closed in ("La", "Lu", "Th"):      # no f moment in their usual states
+      self.assertNotIn("datasets", spin.moment_hint(closed))
     self.assertEqual(spin.moment_hint("H"), "")
     for text in spin.MOMENT_HINTS.values():
       self.assertNotIn('"', text)

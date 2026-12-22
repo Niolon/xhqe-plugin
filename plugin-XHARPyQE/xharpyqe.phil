@@ -9,6 +9,9 @@ snum{
     family = nc
       .type = str
       .help = "Atomic datasets, generated with PBE: uspp (Ultrasoft pseudopotentials, PSLibrary) or nc (Norm-conserving pseudopotentials, ONCV), both with a matched all-electron reconstruction, or paw (PAW datasets)"
+    dataset_quality = recommended
+      .type = str
+      .help = "PSLibrary recipe quality for uspp and paw: recommended (the PSLibrary author's choice), high (more semicore states in the valence, e.g. the outer s and p shell of Fe, Ni, Cu, Zn, Pd, Ag, Cd, Ir, Pt and Hg, 4f for the lanthanides and Hf-Au) or low (softer, fewer semicore states); a missing tier falls back to recommended. nc has one recipe per element"
     accuracy_mode = work
       .type = str
       .help = "Convergence of the MBIS/EMBIS fit and angular grid of the one-centre corrections: test (quick checks), work (refinement cycles) or publish (final cycles)"

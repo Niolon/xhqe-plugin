@@ -44,12 +44,14 @@ class Result:
   settings: CalculationSettings   # as used, with the resolved cutoffs
   unpaired: int = 0                # unpaired electrons in the cell; 0 = closed shell
   spin: str = "closed shell"       # the spin state as used, for the record
+  recipes: str = ""                # 'O O-n-kjpaw_psl.1.0.0; H ...': the dataset recipes used
 
 
 def snapshot(cell: P1Cell, settings: CalculationSettings, spin: str = "closed shell") -> dict:
   """What restart_verdict compares between consecutive cycles (JSON-compatible)."""
   return json.loads(json.dumps({
     "settings": {"functional": settings.functional, "family": settings.family,
+                 "quality": pseudo.effective_quality(settings.family, settings.dataset_quality),
                  "cutoffs": [settings.ecutwfc, settings.ecutrho], "kpoints": settings.kpoints,
                  "spin": spin},
     "elements": [a.element for a in cell.atoms],
@@ -215,7 +217,12 @@ def compute(cell: P1Cell, reflections: List[HKL], settings: CalculationSettings,
   spin = spin_setup(cell, settings)
   _require_features(settings, toolchain)
   functional = functionals.PSEUDO_FUNCTIONAL
-  upf = pseudos.ensure(cell.elements, functional, settings.family, on_output, should_stop)
+  quality = pseudo.effective_quality(settings.family, settings.dataset_quality)
+  upf = pseudos.ensure(cell.elements, functional, settings.family, on_output, should_stop,
+                       quality=quality)
+  recipes = "; ".join("%s %s" % (e, r) for e, r in
+                      ((e, pseudos.recipe(e, functional, settings.family, quality))
+                       for e in cell.elements) if r)
   settings = resolve_cutoffs(settings, list(upf.values()),
                              qe_input.minimum_ecutrho(cell, reflections))
 
@@ -234,7 +241,7 @@ def compute(cell: P1Cell, reflections: List[HKL], settings: CalculationSettings,
                if spin.site_moments else None)
   companions = None
   if settings.family != "paw":
-    companions = _stage(work_dir, {e: pseudos.companion(e, functional, settings.family)
+    companions = _stage(work_dir, {e: pseudos.companion(e, functional, settings.family, quality)
                                    for e in cell.elements})
 
   table = name + ".tscb"
@@ -261,6 +268,8 @@ def compute(cell: P1Cell, reflections: List[HKL], settings: CalculationSettings,
                  spin.description, settings.thread_count,
                  "; restarting from the previous cycle" if restart_qe
                  else "; starting from scratch: " + reason))
+    if recipes:
+      on_output("XHARPy-QE: atomic dataset recipes (%s): %s\n" % (quality, recipes))
   log = os.path.join(work_dir, name + ".xhqe.log")
 
   def run():
@@ -288,4 +297,4 @@ def compute(cell: P1Cell, reflections: List[HKL], settings: CalculationSettings,
   if not os.path.isfile(table_path):
     raise CalculationError("xharpy-qe.x finished without writing %s; see %s" % (table, log))
   return Result(table_path, table_path + ".model.json", log, settings, spin.tot_magnetization,
-                spin.description)
+                spin.description, recipes)

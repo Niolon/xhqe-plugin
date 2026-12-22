@@ -13,6 +13,8 @@ from .functionals import BY_NAME, DEFAULT as DEFAULT_FUNCTIONAL, NAMES as FUNCTI
 
 # (value, display label); the order is the order shown in the GUI.
 FAMILY_CHOICES = (("uspp", "Ultrasoft"), ("nc", "Norm-conserving"), ("paw", "PAW"))
+# PSLibrary quality tiers (USPP and PAW); see pseudo.py.
+QUALITY_CHOICES = (("recommended", "Recommended"), ("high", "High (semicore)"), ("low", "Low"))
 PARTITION_CHOICES = (("hirshfeld", "Hirshfeld"), ("embis_fixed_core", "Fixed-core EMBIS"),
                      ("mbis", "MBIS"), ("embis", "EMBIS"), ("dsds", "DSDS"))
 ACCURACY_CHOICES = (("test", "Test"), ("work", "Work"), ("publish", "Publish"))
@@ -21,6 +23,7 @@ SPIN_CHOICES = (("closed", "Closed shell"), ("unpaired", "Unpaired electrons"),
 SPIN_MODES = tuple(v for v, _ in SPIN_CHOICES)
 
 FAMILIES = tuple(v for v, _ in FAMILY_CHOICES)
+QUALITIES = tuple(v for v, _ in QUALITY_CHOICES)
 PARTITIONS = tuple(v for v, _ in PARTITION_CHOICES)
 ACCURACY_MODES = tuple(v for v, _ in ACCURACY_CHOICES)
 
@@ -37,6 +40,7 @@ class CalculationSettings:
   partition: str = "hirshfeld"
   functional: str = DEFAULT_FUNCTIONAL
   family: str = "nc"                               # atomic dataset type
+  dataset_quality: str = "recommended"             # PSLibrary tier (USPP, PAW); NC has one
   accuracy_mode: str = "work"
   recommended_cutoffs: bool = True                 # take the cutoffs from the UPF files
   ecutwfc: float = 40.0                            # used when recommended_cutoffs is off
@@ -71,6 +75,9 @@ class CalculationSettings:
                       % (self.family, _labels(FAMILY_CHOICES)))
     elif self.functional in BY_NAME and self.family not in BY_NAME[self.functional].families:
       problems.append("%s requires norm-conserving pseudopotentials" % BY_NAME[self.functional].label)
+    if self.dataset_quality not in QUALITIES:
+      problems.append("Unknown dataset quality %r; choose %s"
+                      % (self.dataset_quality, _labels(QUALITY_CHOICES)))
     if self.accuracy_mode not in ACCURACY_MODES:
       problems.append("Unknown accuracy %r; choose %s" % (self.accuracy_mode, _labels(ACCURACY_CHOICES)))
     if self.ecutwfc <= 0 or self.ecutrho < 4 * self.ecutwfc:
@@ -96,7 +103,8 @@ def describe(s: CalculationSettings) -> List[str]:
   cutoffs = ("recommended" if s.recommended_cutoffs
              else "%.0f / %.0f Ry (wavefunction / density)" % (s.ecutwfc, s.ecutrho))
   return [
-    "Atomic datasets: " + label(FAMILY_CHOICES, s.family),
+    "Atomic datasets: " + label(FAMILY_CHOICES, s.family)
+    + ("" if s.family == "nc" else ", %s quality" % s.dataset_quality),
     "Functional: " + (BY_NAME[s.functional].label if s.functional in BY_NAME else s.functional),
     "Cutoffs: " + cutoffs,
     "k-points: " + ("gamma" if s.kpoints is None else " ".join(map(str, s.kpoints))),
@@ -146,6 +154,7 @@ def from_params(get: Callable[[str, Any], Any]) -> CalculationSettings:
     partition=str(get("partition", d.partition)).strip().lower(),
     functional=str(get("functional", d.functional)).strip().lower(),
     family=str(get("family", d.family)).strip().lower(),
+    dataset_quality=str(get("dataset_quality", d.dataset_quality) or d.dataset_quality).strip().lower(),
     accuracy_mode=str(get("accuracy_mode", d.accuracy_mode)).strip().lower(),
     recommended_cutoffs=_as_bool(get("recommended_cutoffs", d.recommended_cutoffs)),
     ecutwfc=float(get("ecutwfc", d.ecutwfc)),
