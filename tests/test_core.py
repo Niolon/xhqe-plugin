@@ -112,9 +112,8 @@ class InputTest(unittest.TestCase):
                                       "x.hkl", "w.tscb", "p.state", {"O": "O.xae", "H": "H.xae"})
     self.assertNotIn("partition_state", hirshfeld)
 
-  def test_threads_default_to_all_cores(self):
+  def test_threads_default_to_auto(self):
     self.assertEqual(CalculationSettings().threads, 0)
-    self.assertEqual(CalculationSettings().thread_count, os.cpu_count() or 1)
     for text, value in (("auto", 0), ("", 0), ("6", 6), (" 2 ", 2)):
       self.assertEqual(settings.parse_threads(text), value)
     with self.assertRaises(SettingsError):
@@ -169,6 +168,33 @@ class FakePseudos:
     return paths
 
 
+class MultiplicityTest(unittest.TestCase):
+  def test_parse(self):
+    self.assertEqual(spin.parse_multiplicity("3"), 3)
+    self.assertEqual(spin.parse_multiplicity(""), 1)
+    self.assertEqual(spin.parse_multiplicity("x"), 1)
+    self.assertEqual(spin.parse_multiplicity(0), 1)
+
+  def test_conflicts(self):
+    c = spin.multiplicity_conflict
+    for mode in ("closed", "unpaired", "sites"):      # the default says nothing
+      self.assertEqual(c(mode, 2.0, 1), "")
+    self.assertIn("Closed shell", c("closed", 0.0, 3))
+    self.assertIn("(2 per asymmetric unit)", c("closed", 0.0, 3))
+    self.assertEqual(c("unpaired", 2.0, 3), "")
+    self.assertIn("Unpaired e/ASU is 1", c("unpaired", 1.0, 3))
+    self.assertIn("Site moments", c("sites", 0.0, 2))
+
+
+class ThreadsTest(unittest.TestCase):
+  def test_auto_leaves_one_core(self):
+    with mock.patch.object(os, "cpu_count", return_value=12):
+      self.assertEqual(CalculationSettings().thread_count, 11)
+      self.assertEqual(CalculationSettings(threads=4).thread_count, 4)
+    with mock.patch.object(os, "cpu_count", return_value=1):
+      self.assertEqual(CalculationSettings().thread_count, 1)
+
+
 class DatasetQualityTest(unittest.TestCase):
   LIST = ("element family quality recipe source\n"
           "Fe paw high Fe-spn-kjpaw_psl.1.0.0 paw_ps_high.job\n"
@@ -194,8 +220,8 @@ class DatasetQualityTest(unittest.TestCase):
     self.assertNotIn(("Ca", "paw", "low"), cat)
 
   def test_quality_notes(self):
-    self.assertIn("3s3p semicore shell in the valence", pseudo.quality_note("Fe"))
-    self.assertIn("5s5p and 4f semicore shells", pseudo.quality_note("Pt"))
+    self.assertIn("also calculates the 3s3p shell", pseudo.quality_note("Fe"))
+    self.assertIn("5s5p and 4f shells", pseudo.quality_note("Pt"))
     self.assertIn("4f", pseudo.quality_note("Gd"))
     for same in ("Ga", "In", "Co", "Mn", "La", "O", "H"):   # same shells in both tiers
       self.assertEqual(pseudo.quality_note(same), "")
@@ -238,14 +264,14 @@ class DatasetQualityTest(unittest.TestCase):
     self.assertIn("quality = 'high'\n  recipe = 'Hf-spdfn-kjpaw_psl.1.0.0'", inputs[0])
     self.assertIn("quality = 'recommended'", inputs[1])
     self.assertNotIn("recipe =", inputs[1])
-    self.assertTrue(any("no high-quality recipe for Ca" in n for n in notes))
+    self.assertTrue(any("Explicit electrons 'More' has no dataset for Ca" in n for n in notes))
     self.assertEqual(lib.recipe("Hf", "pbe", "paw", "high"), "Hf-spdfn-kjpaw_psl.1.0.0")
     self.assertEqual(lib.recipe("Ca", "pbe", "paw", "high"), "Ca-spn-kjpaw_psl.1.0.0")
 
   def test_settings_and_record(self):
     s = settings.from_params(lambda k, d: {"family": "paw", "functional": "pbe", "dataset_quality": "High"}.get(k, d))
     self.assertEqual(s.dataset_quality, "high")
-    self.assertIn("Atomic datasets: PAW, high quality", settings.describe(s))
+    self.assertIn("Atomic datasets: PAW, explicit electrons: More (slower)", settings.describe(s))
     with self.assertRaises(settings.SettingsError):
       settings.from_params(lambda k, d: {"dataset_quality": "best"}.get(k, d))
     data = refine_details.fields(s, "0.2.1", datetime.datetime(2026, 12, 22), 0, "closed shell",

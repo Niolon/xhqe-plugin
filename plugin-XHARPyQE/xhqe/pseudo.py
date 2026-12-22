@@ -88,7 +88,7 @@ def recommended_cutoffs(upf_paths: Iterable[str]) -> Tuple[float, float]:
           float(math.ceil(max(p[1] for p in pairs))))
 
 
-# What dataset quality 'high' adds to the valence over the recommended PSLibrary
+# What quality 'high' (GUI: Explicit electrons: More) adds to the valence over the recommended PSLibrary
 # recipe (PSLibrary pinned by XHARPy-QE 0.2.1); elements not listed differ at
 # most in version or construction details.
 HIGH_ADDS = dict(
@@ -102,12 +102,16 @@ HIGH_ADDS = dict(
   + [(e, "4d") for e in ("Sb", "Te", "I")])
 
 
+# How the GUI names the tiers in messages.
+TIER_NAMES = {"recommended": "Standard", "high": "More", "low": "Fewer"}
+
+
 def quality_note(element: str) -> str:
-  """One line on what dataset quality High changes for an element; '' if nothing."""
+  """One line on what Explicit electrons: More changes for an element; '' if nothing."""
   adds = HIGH_ADDS.get(element)
   if not adds:
     return ""
-  return ("Ultrasoft/PAW: dataset quality High puts the %s semicore shell%s in the valence"
+  return ("Ultrasoft/PAW: Explicit electrons 'More' also calculates the %s shell%s"
           % (adds, "s" if " and " in adds else ""))
 
 
@@ -191,7 +195,8 @@ class PseudoLibrary:
       if on_output:
         on_output("Generating %s %s%s dataset for %s ...\n"
                   % (functional.upper(), family.upper(),
-                     "" if quality == RECOMMENDED else " (%s quality)" % quality, element))
+                     "" if quality == RECOMMENDED
+                     else " (explicit electrons: %s)" % TIER_NAMES.get(quality, quality), element))
       self._generate(element, functional, family, quality, should_stop, on_output)
     return {e: self.path(e, functional, family, quality) for e in elements}
 
@@ -219,8 +224,8 @@ class PseudoLibrary:
     prefix = self._prefix(element, functional, family, quality)
     recipe = self.tier_recipe(element, family, quality)
     if quality != RECOMMENDED and not recipe and on_output:
-      on_output("PSLibrary has no %s-quality recipe for %s; using the recommended one.\n"
-                % (quality, element))
+      on_output("Explicit electrons '%s' has no dataset for %s; using Standard.\n"
+                % (TIER_NAMES.get(quality, quality), element))
     scratch = tempfile.mkdtemp(prefix="gen-%s-" % element, dir=target)
     try:
       with open(os.path.join(scratch, "pseudo.in"), "w") as f:

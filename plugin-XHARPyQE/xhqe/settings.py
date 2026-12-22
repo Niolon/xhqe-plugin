@@ -13,8 +13,9 @@ from .functionals import BY_NAME, DEFAULT as DEFAULT_FUNCTIONAL, NAMES as FUNCTI
 
 # (value, display label); the order is the order shown in the GUI.
 FAMILY_CHOICES = (("uspp", "Ultrasoft"), ("nc", "Norm-conserving"), ("paw", "PAW"))
-# PSLibrary quality tiers (USPP and PAW); see pseudo.py.
-QUALITY_CHOICES = (("recommended", "Recommended"), ("high", "High (semicore)"), ("low", "Low"))
+# "Explicit electrons": the PSLibrary recipe tiers (USPP and PAW) under names that
+# need no pseudopotential background; see pseudo.py.
+QUALITY_CHOICES = (("recommended", "Standard"), ("high", "More (slower)"), ("low", "Fewer (faster)"))
 PARTITION_CHOICES = (("hirshfeld", "Hirshfeld"), ("embis_fixed_core", "Fixed-core EMBIS"),
                      ("mbis", "MBIS"), ("embis", "EMBIS"), ("dsds", "DSDS"))
 ACCURACY_CHOICES = (("test", "Test"), ("work", "Work"), ("publish", "Publish"))
@@ -52,14 +53,15 @@ class CalculationSettings:
   unpaired_electrons: float = 0.0                  # per asymmetric unit, unpaired mode only
   site_moments: str = ""                           # "Cu1 1 Cu2 -1": signed starting moments
   spin_flip_ops: str = ""                          # operations that reverse them (see spin.py)
-  threads: int = 0                                 # 0: all cores (auto)
+  threads: int = 0                                 # 0: all cores but one (auto)
   diagnostics: bool = False
   d_min_margin: float = 0.02
 
   @property
   def thread_count(self) -> int:
-    """OpenMP threads to run with: the setting, or every logical core for auto."""
-    return self.threads or os.cpu_count() or 1
+    """OpenMP threads to run with: the setting, or for auto every logical core but
+    one, which stays free for Olex2 and file handling (as NoSpherA2 advises)."""
+    return self.threads or max(1, (os.cpu_count() or 1) - 1)
 
   def validated(self) -> "CalculationSettings":
     problems: List[str] = []
@@ -76,7 +78,7 @@ class CalculationSettings:
     elif self.functional in BY_NAME and self.family not in BY_NAME[self.functional].families:
       problems.append("%s requires norm-conserving pseudopotentials" % BY_NAME[self.functional].label)
     if self.dataset_quality not in QUALITIES:
-      problems.append("Unknown dataset quality %r; choose %s"
+      problems.append("Unknown explicit-electrons choice %r; choose %s"
                       % (self.dataset_quality, _labels(QUALITY_CHOICES)))
     if self.accuracy_mode not in ACCURACY_MODES:
       problems.append("Unknown accuracy %r; choose %s" % (self.accuracy_mode, _labels(ACCURACY_CHOICES)))
@@ -104,7 +106,8 @@ def describe(s: CalculationSettings) -> List[str]:
              else "%.0f / %.0f Ry (wavefunction / density)" % (s.ecutwfc, s.ecutrho))
   return [
     "Atomic datasets: " + label(FAMILY_CHOICES, s.family)
-    + ("" if s.family == "nc" else ", %s quality" % s.dataset_quality),
+    + ("" if s.family == "nc" else
+       ", explicit electrons: " + label(QUALITY_CHOICES, s.dataset_quality)),
     "Functional: " + (BY_NAME[s.functional].label if s.functional in BY_NAME else s.functional),
     "Cutoffs: " + cutoffs,
     "k-points: " + ("gamma" if s.kpoints is None else " ".join(map(str, s.kpoints))),
@@ -138,7 +141,7 @@ def parse_kpoints(text: Any) -> Optional[Tuple[int, int, int]]:
 
 
 def parse_threads(value) -> int:
-  """'auto', blank or 0 -> 0 (all cores); otherwise a thread count."""
+  """'auto', blank or 0 -> 0 (all cores but one); otherwise a thread count."""
   text = str(value if value is not None else "").strip().lower()
   if text in ("", "auto", "0", "all"):
     return 0

@@ -167,6 +167,7 @@ def _patch(module, service) -> None:
     return original_gui(method, *args, **kwds)
 
   _patch_refine_details(service)
+  _patch_quick_buttons()
   instance.launch = launch
   module.get_sources_string = get_sources_string
   module.change_tsc_generator = change_tsc_generator
@@ -206,6 +207,33 @@ def _patch_refine_details(service) -> None:
 
   get_refinement_details._xhqe = True
   aaff.get_refinement_details = get_refinement_details
+
+
+# NoSpherA2's Test / Work / Final buttons (spy.NoSpherA2.<kind>_<level>) set
+# basis and method for the molecular sources; with XHARPy-QE selected they also
+# set its Accuracy.
+QUICK_ACCURACY = {"min": "test", "small": "work", "final": "publish"}
+
+
+def _patch_quick_buttons() -> None:
+  utilities = sys.modules.get("utilities")
+  if utilities is None:
+    return
+  for kind in ("org", "light", "heavy"):
+    for level, accuracy in QUICK_ACCURACY.items():
+      name = "%s_%s" % (kind, level)
+      original = getattr(utilities, name, None)
+      if original is None or getattr(original, "_xhqe", False):
+        continue
+
+      def quick(*args, _original=original, _accuracy=accuracy, **kwds):
+        if _selected() == SOURCE:
+          OV.SetParam("snum.xharpyqe.accuracy_mode", _accuracy)
+        return _original(*args, **kwds)
+
+      quick._xhqe = True
+      setattr(utilities, name, quick)
+      _register(quick, name)
 
 
 def _safe_patch(module, service) -> None:

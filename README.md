@@ -16,7 +16,10 @@ model.
   the public [release page](https://github.com/Niolon/xharpyqe/releases);
   no Python installation, compiler or Quantum ESPRESSO installation is
   needed.
-- Several CPU cores help: the calculation uses all of them by default.
+- Several CPU cores help: the calculation uses all but one by default.
+- A local folder for the structure: the calculation writes large temporary
+  files to `olex2/XHARPyQE` next to it, which Dropbox, OneDrive and other
+  synchronised folders handle badly.
 
 ## Installation
 
@@ -55,7 +58,13 @@ For computers without internet access, see
    the drop-down, then refine as with any other NoSpherA2 source. Tick
    **Iterative** (NoSpherA2's own setting, with **Max Cycles**) to cycle
    table and refinement until convergence. Use the `publish` accuracy for
-   the final cycles.
+   the final cycles. NoSpherA2's **Test**, **Work** and **Final** buttons
+   set the accuracy to `test`, `work` and `publish`.
+3. The **Charge** field of the NoSpherA2 Properties must be 0: the unit cell
+   is neutral. **Multiplicity** (2S + 1, for one molecule) may stay at 1;
+   if it is larger, it must agree with the **Spin** setting below (Unpaired
+   electrons = Multiplicity − 1, which is also the default), otherwise the
+   calculation stops with an explanation.
 
 Each cycle restarts Quantum ESPRESSO and the partition from the previous one
 as long as the model only moved a little (same atoms and element types, same
@@ -105,7 +114,7 @@ from the calculation, and is carried over to the next cycle.
 | --- | --- | --- |
 | `functional` | `r2scan` | best first: `r2scan` (R2SCAN, NC only), `thfco` (TH-FCO), `thfc`, `th4`, `hcth407`, `rpbe`, `pbemol`, `olyp`, `pbe` |
 | `family` | `nc` | atomic datasets: `nc` (norm-conserving ONCV pseudopotentials, SPMS recipes) or `uspp` (ultrasoft pseudopotentials, PSLibrary), both with matched all-electron reconstruction, or `paw` (PAW datasets, PSLibrary) |
-| `dataset_quality` | `recommended` | PSLibrary recipe tier for `uspp` and `paw`: `recommended`, `high` (semicore) or `low`; see [Atomic datasets](#atomic-datasets) |
+| `dataset_quality` | `recommended` | *Explicit electrons* for `uspp` and `paw`: `recommended` (Standard), `high` (More) or `low` (Fewer); see [Atomic datasets](#atomic-datasets) |
 | `partition` | `hirshfeld` | `hirshfeld`, `embis_fixed_core`, `mbis`, `embis` (PAW only), `dsds` (fit weighted with the model's U_iso/U_eq) |
 | `accuracy_mode` | `work` | `publish` for the final cycles |
 | `recommended_cutoffs` | on | largest cutoffs suggested by the atomic datasets (NC: 1e-4 Ha/electron from the ONCV convergence tables, ecutrho = 4 × ecutwfc); ecutrho is raised further if the resolution of the data needs it |
@@ -117,7 +126,7 @@ from the calculation, and is carried over to the next cycle.
 | `unpaired_electrons` | 0 | `unpaired` mode: unpaired electrons per asymmetric unit |
 | `site_moments` | blank | `sites` mode: signed starting moments in Bohr magnetons, e.g. `Cu1 1 Cu2 -1`; set in the table |
 | `spin_flip_ops` | blank | `sites` mode: the symmetry elements that reverse the moments, as `x,y,z` strings; set in the table |
-| `threads` | `auto` | OpenMP threads; `auto` uses every core |
+| `threads` | `auto` | OpenMP threads; `auto` uses every core but one |
 | `diagnostics` | off | detailed diagnostics and timings in the XHARPy-QE log |
 | `d_min_margin` | 0.02 | fraction by which the table extends beyond the resolution of the data |
 
@@ -140,39 +149,43 @@ only.
 | NC (SPMS) | H–La, Hf–Bi |
 | USPP, PAW (PSLibrary) | H–Am |
 
-**Dataset quality (USPP and PAW).** PSLibrary offers its recipes in tiers,
-selected by *Dataset quality*:
+**Explicit electrons (USPP and PAW).** The innermost electrons of each atom
+are held fixed, as in the free atom; only the outer electrons are calculated
+in the crystal. *Explicit electrons*, next to *Use recommended*, decides how
+many of the inner electrons are calculated as well:
 
-- **Recommended** (default): the PSLibrary author's choice for each element.
-- **High (semicore)**: more semicore shells in the valence and smaller core
-  radii. Use it where the region close to the nucleus matters, as with
-  high-resolution data, and for elements whose recommended recipe keeps a
-  semicore shell in the core:
+- **Standard** (default): a well-tested choice for every element.
+- **More (slower)**: also calculates the next inner shell. Use it with
+  high-resolution data of heavier atoms, and for the elements where Standard
+  holds that shell fixed:
 
-  | Elements | Added to the valence with High |
+  | Elements | Also calculated with More |
   | --- | --- |
-  | Fe, Ni, Cu, Zn, Pd, Ag, Cd, Ir, Pt, Hg | the outer s and p semicore shell (e.g. Fe 3s3p) |
-  | Hf, Ta, W, Re, Os, Ir, Pt, Au | 4f |
-  | Ce–Lu | 4f (needed for a 4f moment) |
-  | Ge, As, Se, Br, Sb, Te, I | the filled d shell |
+  | Fe, Ni, Cu, Zn / Pd, Ag, Cd / Hg | 3s3p / 4s4p / 5s5p |
+  | Ir, Pt | 5s5p and 4f |
+  | Hf, Ta, W, Re, Os, Au | 4f |
+  | Ce–Lu | 4f (needed for a moment on the 4f electrons) |
+  | Ge, As, Se, Br / Sb, Te, I | 3d / 4d |
 
-  For the other elements the two tiers are the same or differ only in
-  version or construction details. Semicore states raise the cutoffs and the
-  run time: Fe goes from 8 to 16 valence electrons and from 46 to 71 Ry.
-  The settings block names the elements of the current structure that High
+  For all other elements, More calculates the same electrons as Standard.
+  More raises the cutoffs and the run time: Fe has 16 instead of 8
+  calculated electrons and needs 71 instead of 46 Ry. The info button of the
+  *Cutoffs/Basis* row names the elements of the current structure that More
   changes, and each element's info box in the site-moment table says what
-  High adds for it.
-- **Low**: softer recipes with fewer semicore states, for quick tests.
+  More adds for it.
+- **Fewer (faster)**: for quick tests only.
 
-An element without a recipe in the chosen tier uses the recommended one;
-where a tier holds several, the one with the most (High) or fewest (Low)
-semicore shells is taken. Each tier is generated once and cached. The recipes
-used are printed in the console and recorded in the table header, the CIF and
-the citations file. Norm-conserving SPMS has one recipe per element.
+In PSLibrary terms the three choices are its `recommended`, `high` and `low`
+recipe tiers (`dataset_quality` in the settings). An element without a recipe
+in the chosen tier uses the recommended one; where a tier holds several, the
+one with the most (high) or fewest (low) semicore shells is taken. Each
+choice is generated once and cached. The recipes used are printed in the
+console and recorded in the table header, the CIF and the citations file.
+Norm-conserving SPMS has one recipe per element, so the setting is hidden
+for it.
 
-With the recommended datasets, the lanthanides keep the 4f shell in the
-core, so a moment on a lanthanide only polarises 5d/6s; choose High for a 4f
-moment. The actinides U–Am have 5f in the valence in every tier.
+With Standard, the lanthanides keep the 4f shell in the core, so a moment
+on a lanthanide only polarises 5d/6s; choose More for a 4f moment. The actinides U–Am have 5f in the valence in every tier.
 
 ### Limitations
 

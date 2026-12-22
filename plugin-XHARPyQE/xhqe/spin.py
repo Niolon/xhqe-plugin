@@ -151,13 +151,43 @@ LANTHANIDES = ("Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er",
 ACTINIDES = ("Pa", "U", "Np", "Pu", "Am", "Cm")   # with 5f moments in common states
 
 
+def parse_multiplicity(value) -> int:
+  """NoSpherA2's Multiplicity field as an integer; 1 when blank or unreadable."""
+  try:
+    return max(1, int(float(str(value if value is not None else "").strip() or 1)))
+  except ValueError:
+    return 1
+
+
+def multiplicity_conflict(spin_mode: str, unpaired_electrons: float, multiplicity: int) -> str:
+  """Why NoSpherA2's Multiplicity field disagrees with the Spin setting; '' if it does not.
+
+  Multiplicity 1 is NoSpherA2's default and says nothing, so only a larger value
+  is checked: it describes one molecule (2S + 1), i.e. the unpaired electrons per
+  asymmetric unit, and has no meaning for site moments."""
+  if multiplicity <= 1:
+    return ""
+  wanted = multiplicity - 1
+  if spin_mode == "closed":
+    return ("NoSpherA2 Multiplicity is %d, but Spin is Closed shell. Set Spin to Unpaired "
+            "electrons (%d per asymmetric unit) or Multiplicity to 1." % (multiplicity, wanted))
+  if spin_mode == "unpaired" and abs(unpaired_electrons - wanted) > 1e-6:
+    return ("NoSpherA2 Multiplicity %d means %d unpaired electron(s), but Unpaired e/ASU is %g. "
+            "Make them agree (Multiplicity = unpaired electrons + 1) or set Multiplicity to 1."
+            % (multiplicity, wanted, unpaired_electrons))
+  if spin_mode == "sites":
+    return ("NoSpherA2 Multiplicity is %d, but Site moments take the spin from the starting "
+            "moments. Set Multiplicity to 1." % multiplicity)
+  return ""
+
+
 def moment_hint(element: str) -> str:
   """Common spin moments of an element, as a one-line hint; '' if none. La, Lu,
   Ac and Th have no f moment in their usual states and get no f-shell note."""
   text = MOMENT_HINTS.get(element, "")
   if text and element in LANTHANIDES:
-    text += (" (a 4f moment needs Ultrasoft or PAW with dataset quality High; the "
-             "recommended datasets keep 4f in the core; no norm-conserving datasets)")
+    text += (" (a 4f moment needs Ultrasoft or PAW with Explicit electrons 'More'; with "
+             "'Standard' the 4f electrons are held fixed; no norm-conserving datasets)")
   elif text and element == "Cm":
     text += " (no atomic datasets for Cm in any family yet)"
   elif text and element in ACTINIDES:

@@ -13,7 +13,7 @@ from typing import Optional
 
 from olexFunctions import OV
 
-from . import binaries, calculation, olex_model, refine_details, settings as settings_mod
+from . import binaries, calculation, olex_model, refine_details, settings as settings_mod, spin
 from .pseudo import PseudoLibrary, PseudoError
 
 
@@ -44,6 +44,16 @@ def _requested_charge() -> int:
     return int(float(str(value or 0).strip() or 0))
   except ValueError:
     return 0
+
+
+def _requested_multiplicity() -> int:
+  """The Multiplicity field of the NoSpherA2 panel (checked against the Spin setting)."""
+  try:
+    from variableFunctions import nsa2_get_param
+    value = nsa2_get_param("multiplicity", 1)
+  except ImportError:
+    value = OV.GetParam("snum.NoSpherA2.multiplicity", 1)
+  return spin.parse_multiplicity(value)
 
 
 def _should_stop() -> bool:
@@ -83,6 +93,10 @@ class Service:
     settings = self.settings()
     cell, reflections = olex_model.current_structure(settings.d_min_margin)
     calculation.require_neutral(cell, _requested_charge())
+    conflict = spin.multiplicity_conflict(settings.spin_mode, settings.unpaired_electrons,
+                                          _requested_multiplicity())
+    if conflict:
+      raise calculation.CalculationError(conflict)
     name = OV.FileName()
     work_dir = os.path.join(OV.FilePath(), "olex2", "XHARPyQE")
     result = calculation.compute(cell, reflections, settings, toolchain,
