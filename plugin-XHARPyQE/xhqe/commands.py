@@ -63,7 +63,7 @@ def register(service: Service) -> None:
       if value and float(value) != 0.0:
         pairs.append((str(label), "%g" % float(value)))
     except ValueError:
-      print("XHARPy-QE: %r is not a number (starting moment of %s)" % (value, label))
+      print("XHARPy-QE: %r is not a number (unpaired electrons of %s)" % (value, label))
       return
     OV.SetParam("snum.xharpyqe.site_moments", " ".join("%s %s" % p for p in pairs))
 

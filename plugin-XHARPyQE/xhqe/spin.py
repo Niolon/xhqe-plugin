@@ -205,7 +205,7 @@ def parse_site_moments(text: str, labels: Sequence[str]) -> Dict[str, float]:
   for label, value in zip(tokens[::2], tokens[1::2]):
     if label.lower() not in known:
       raise SpinError("Site moments: no atom %s in the model (deleted or renamed?); set "
-                      "the starting moments again in the XHARPy-QE settings" % label)
+                      "its unpaired electrons again in the XHARPy-QE settings" % label)
     try:
       moment = float(value)
     except ValueError:
@@ -520,7 +520,7 @@ def _net_from_moments(cell: P1Cell, atom_moment: List[float]) -> int:
   fits.sort(key=lambda k: abs(k - implied))
   if abs(abs(fits[0] - implied) - abs(fits[1] - implied)) < 1e-6:
     raise SpinError(
-      "The starting moments add up to %g unpaired electron(s) per unit cell, but its %d "
+      "The unpaired electrons per atom add up to %g per unit cell, but its %d "
       "electrons need an %s count; change a moment so the sum is closer to %d or %d."
       % (implied, cell.electrons, "odd" if cell.electrons % 2 else "even",
          min(fits[:2]), max(fits[:2])))
@@ -595,7 +595,7 @@ def setup(cell: P1Cell, unpaired_electrons: float = 0.0, site_moments: str = "",
       split = [s for s in species if s.element == atom.element and s.moment]
       name = atom.element if not m else "%s%d" % (atom.element, len(split) + 1)
       if len(name) > 3:
-        raise SpinError("Too many different starting moments on %s (QE species labels "
+        raise SpinError("Too many different unpaired-electron values on %s (QE species labels "
                         "have at most 3 characters)" % atom.element)
       species.append(Species(name, atom.element, m))
       key = len(species) - 1

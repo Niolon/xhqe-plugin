@@ -94,7 +94,7 @@ HELP = {
     "total must be a whole number with the parity of the cell's electron count.\n\n"
     "The line below shows the resulting count per unit cell, or in red why the "
     "input is refused.\n\n"
-    "Site moments: starting moments per atom, for broken-symmetry and "
+    "Site moments: unpaired electrons per atom, for broken-symmetry and "
     "antiferromagnetic states; the cell moment follows from them. See the help of "
     "the table.\n\n"
     "The total density of both spin channels is partitioned.\n\n"
@@ -104,10 +104,11 @@ HELP = {
     "leave it at 1, or make it agree with Spin. Unpaired electrons takes "
     "Multiplicity - 1 as its starting value; Closed shell needs Multiplicity 1. "
     "A disagreement is shown in red below Spin and stops the calculation. Site "
-    "moments ignore Multiplicity: the spin follows from the starting moments."),
+    "moments ignore Multiplicity: the spin follows from the unpaired electrons per "
+    "atom."),
   "Site-Moments": (
-    "Starting moments: unpaired electrons (Bohr magnetons) on an atom of the "
-    "asymmetric unit, signed "
+    "Unpaired electrons per atom (Bohr magnetons) on the atoms of the asymmetric "
+    "unit, signed "
     "(e.g. Cu1 1, Cu2 -1). Blank = none. Only a starting guess. The info box of a "
     "row lists common values for its elements. After editing the model, Update list "
     "reads the atoms and symmetry again; moments of deleted or renamed atoms are "
@@ -344,7 +345,7 @@ def _spin_check(cell, sites: bool) -> str:
   except (spin.SpinError, ValueError) as e:
     return _note("Spin", str(e), error=True)
   if sites and not setup.site_moments:
-    return _note("Site-Moments", "No starting moments yet: closed shell.")
+    return _note("Site-Moments", "No unpaired electrons set yet: closed shell.")
   return _note("Spin", "Gives %d unpaired electron(s) per unit cell (%d asymmetric units)."
                % (setup.tot_magnetization, cell.asu_count))
 
@@ -359,7 +360,7 @@ def _tidy_spin_params(cell) -> str:
   if text != stored.strip():
     OV.SetParam("snum.xharpyqe.site_moments", text)
   if dropped:
-    notes.append("Removed the starting moments of %s: no longer in the model "
+    notes.append("Removed the unpaired electrons of %s: no longer in the model "
                  "(deleted or renamed)." % ", ".join(dropped))
   if broken:
     notes.append("Ignored %s in the stored moments: no number given."
@@ -417,7 +418,7 @@ def _spin_rows() -> str:
 
   # starting moments: a fixed grid of two atoms per row, padded so an odd last
   # atom keeps its width; hydrogen only once it carries a moment
-  rows += _heading("Site-Moments", "Starting moments")
+  rows += _heading("Site-Moments", "Unpaired electrons per atom")
   shown = [(l, a) for l, a in zip(cell.labels, cell.representatives)
            if cell.atoms[a].element != "H" or moments.get(l)]
   cells = []

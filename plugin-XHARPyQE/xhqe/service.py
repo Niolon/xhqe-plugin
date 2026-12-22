@@ -56,6 +56,15 @@ def _requested_multiplicity() -> int:
   return spin.parse_multiplicity(value)
 
 
+def _modulation_vector() -> str:
+  """The q vector of a modulated structure (Olex2's spy.modulation), '' if none."""
+  try:
+    import Modulation
+    return str(Modulation.store.get("q") or "").strip()
+  except Exception:
+    return ""
+
+
 def _should_stop() -> bool:
   return bool(OV.GetVar("stop_current_process", False))
 
@@ -91,6 +100,12 @@ class Service:
     if toolchain is None:
       raise binaries.InstallError("XHARPy-QE executables are not installed; run spy.XHARPyQE.install()")
     settings = self.settings()
+    q = _modulation_vector()
+    if q:
+      raise olex_model.StructureError(
+        "This structure has a modulation vector (q = %s). XHARPy-QE computes ordinary tables "
+        "only, not the satellite table (.tscm) a modulated refinement needs; use another "
+        "NoSpherA2 source or remove q." % q)
     cell, reflections = olex_model.current_structure(settings.d_min_margin)
     calculation.require_neutral(cell, _requested_charge())
     conflict = spin.multiplicity_conflict(settings.spin_mode, settings.unpaired_electrons,

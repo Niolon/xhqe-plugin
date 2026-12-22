@@ -95,7 +95,7 @@ collinear spin-polarised one:
 - **unpaired**: the same number of unpaired electrons in every asymmetric
   unit, for radicals and ferromagnetically aligned centres. Use `0.5` for a
   radical on a twofold special position.
-- **sites**: a starting moment per atom, set in a table of the
+- **sites**: unpaired electrons per atom, set in a table of the
   asymmetric-unit atoms, with a checkbox for each independent symmetry
   element that reverses the moments. This covers antiferromagnetic and
   ferrimagnetic orders with k = 0. The cell moment is the sum of the moments
@@ -124,7 +124,7 @@ from the calculation, and is carried over to the next cycle.
 | `mixing_beta` | 0.4 | SCF density mixing factor |
 | `spin_mode` | `closed` | `closed`, `unpaired` or `sites` (see above) |
 | `unpaired_electrons` | 0 | `unpaired` mode: unpaired electrons per asymmetric unit |
-| `site_moments` | blank | `sites` mode: signed starting moments in Bohr magnetons, e.g. `Cu1 1 Cu2 -1`; set in the table |
+| `site_moments` | blank | `sites` mode: signed unpaired electrons per atom in Bohr magnetons, e.g. `Cu1 1 Cu2 -1`; set in the table |
 | `spin_flip_ops` | blank | `sites` mode: the symmetry elements that reverse the moments, as `x,y,z` strings; set in the table |
 | `threads` | `auto` | OpenMP threads; `auto` uses every core but one |
 | `diagnostics` | off | detailed diagnostics and timings in the XHARPy-QE log |
@@ -190,6 +190,8 @@ on a lanthanide only polarises 5d/6s; choose More for a 4f moment. The actinides
 ### Limitations
 
 - Ordered structures only: no `PART` disorder or partial occupancy.
+- No modulated structures: a structure with a modulation vector q is refused,
+  since XHARPy-QE writes no satellite table (`.tscm`).
 - The unit cell must be neutral: a net charge from ionic scattering types,
   or a non-zero NoSpherA2 charge, is refused. Ionic types that balance are
   fine; the atomic datasets are neutral either way.
