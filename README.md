@@ -285,4 +285,15 @@ Olex2; everything else is plain Python 3.8 and covered by the tests.
 
 ## License
 
-GPL-3.0-or-later, like XHARPy-QE.
+The plugin is released under the BSD 3-Clause License (see `LICENSE`), the
+licence of the Olex2 GUI, so that it can become part of Olex2.
+
+The XHARPy-QE executables it downloads (XHARPy-QE, Quantum ESPRESSO and the
+dataset generators) are separate programs under GPL-3.0-or-later and other
+open-source licences. The plugin runs them as separate processes and contains
+none of their code; each release package carries its licence texts in
+`licenses/`, and the source code is linked from the
+[release page](https://github.com/Niolon/xharpyqe/releases).
+
+The licence text is also inside `plugin-XHARPyQE`, so it travels with every
+installed copy of the plugin.
