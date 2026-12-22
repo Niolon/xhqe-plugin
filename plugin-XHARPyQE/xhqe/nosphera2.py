@@ -167,6 +167,7 @@ def _patch(module, service) -> None:
     return original_gui(method, *args, **kwds)
 
   _patch_refine_details(service)
+  _patch_quick_buttons()
   instance.launch = launch
   module.get_sources_string = get_sources_string
   module.change_tsc_generator = change_tsc_generator
@@ -208,6 +209,45 @@ def _patch_refine_details(service) -> None:
   aaff.get_refinement_details = get_refinement_details
 
 
+# NoSpherA2's Test / Work / Final buttons (spy.NoSpherA2.<kind>_<level>) set
+# basis and method for the molecular sources; with XHARPy-QE selected they also
+# set its Accuracy.
+QUICK_ACCURACY = {"min": "test", "small": "work", "final": "publish"}
+
+
+# NoSpherA2's helpers load twice, as 'utilities' (NoSpherA2.py) and as
+# 'NoSpherA2.utilities' (the package, aaff, cif_references); each import registers
+# the buttons again, so both copies are wrapped, the second when it loads.
+UTILITY_MODULES = ("utilities", "NoSpherA2.utilities")
+
+
+def _patch_quick_buttons() -> None:
+  for name in UTILITY_MODULES:
+    module = sys.modules.get(name)
+    if module is not None and hasattr(module, "org_min"):
+      _wrap_quick_buttons(module)
+    elif not any(isinstance(f, _AfterImport) and f.fullname == name for f in sys.meta_path):
+      sys.meta_path.insert(0, _AfterImport(name, _wrap_quick_buttons))
+
+
+def _wrap_quick_buttons(utilities) -> None:
+  for kind in ("org", "light", "heavy"):
+    for level, accuracy in QUICK_ACCURACY.items():
+      name = "%s_%s" % (kind, level)
+      original = getattr(utilities, name, None)
+      if original is None or getattr(original, "_xhqe", False):
+        continue
+
+      def quick(*args, _original=original, _accuracy=accuracy, **kwds):
+        if _selected() == SOURCE:
+          OV.SetParam("snum.xharpyqe.accuracy_mode", _accuracy)
+        return _original(*args, **kwds)
+
+      quick._xhqe = True
+      setattr(utilities, name, quick)
+      _register(quick, name)
+
+
 def _safe_patch(module, service) -> None:
   try:
     _patch(module, service)
@@ -216,15 +256,16 @@ def _safe_patch(module, service) -> None:
     print("XHARPy-QE: could not attach to NoSpherA2 (%s)" % e)
 
 
-class _PatchAfterImport(importlib.abc.MetaPathFinder, importlib.abc.Loader):
-  """Runs the patch right after NoSpherA2.NoSpherA2 finishes importing."""
+class _AfterImport(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+  """Calls `callback(module)` right after the module `fullname` finishes importing."""
 
-  def __init__(self, service):
-    self.service = service
+  def __init__(self, fullname, callback):
+    self.fullname = fullname
+    self.callback = callback
     self.loader = None
 
   def find_spec(self, fullname, path, target=None):
-    if fullname != MODULE or self.loader is not None:
+    if fullname != self.fullname or self.loader is not None:
       return None
     sys.meta_path.remove(self)
     spec = importlib.util.find_spec(fullname)
@@ -239,12 +280,16 @@ class _PatchAfterImport(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
   def exec_module(self, module):
     self.loader.exec_module(module)
-    _safe_patch(module, self.service)
+    try:
+      self.callback(module)
+    except Exception as e:
+      # never break the import of NoSpherA2's own modules
+      print("XHARPy-QE: could not attach to %s (%s)" % (self.fullname, e))
 
 
 def attach(service) -> None:
   module = sys.modules.get(MODULE)
   if module is not None and hasattr(module, "NoSpherA2_instance"):
     _safe_patch(module, service)
-  elif not any(isinstance(f, _PatchAfterImport) for f in sys.meta_path):
-    sys.meta_path.insert(0, _PatchAfterImport(service))
+  elif not any(isinstance(f, _AfterImport) and f.fullname == MODULE for f in sys.meta_path):
+    sys.meta_path.insert(0, _AfterImport(MODULE, lambda m: _safe_patch(m, service)))

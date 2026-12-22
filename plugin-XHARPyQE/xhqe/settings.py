@@ -13,6 +13,9 @@ from .functionals import BY_NAME, DEFAULT as DEFAULT_FUNCTIONAL, NAMES as FUNCTI
 
 # (value, display label); the order is the order shown in the GUI.
 FAMILY_CHOICES = (("uspp", "Ultrasoft"), ("nc", "Norm-conserving"), ("paw", "PAW"))
+# "Explicit electrons": the PSLibrary recipe tiers (USPP and PAW) under names that
+# need no pseudopotential background; see pseudo.py.
+QUALITY_CHOICES = (("recommended", "Standard"), ("high", "More (slower)"), ("low", "Fewer (faster)"))
 PARTITION_CHOICES = (("hirshfeld", "Hirshfeld"), ("embis_fixed_core", "Fixed-core EMBIS"),
                      ("mbis", "MBIS"), ("embis", "EMBIS"), ("dsds", "DSDS"))
 ACCURACY_CHOICES = (("test", "Test"), ("work", "Work"), ("publish", "Publish"))
@@ -21,6 +24,7 @@ SPIN_CHOICES = (("closed", "Closed shell"), ("unpaired", "Unpaired electrons"),
 SPIN_MODES = tuple(v for v, _ in SPIN_CHOICES)
 
 FAMILIES = tuple(v for v, _ in FAMILY_CHOICES)
+QUALITIES = tuple(v for v, _ in QUALITY_CHOICES)
 PARTITIONS = tuple(v for v, _ in PARTITION_CHOICES)
 ACCURACY_MODES = tuple(v for v, _ in ACCURACY_CHOICES)
 
@@ -37,6 +41,7 @@ class CalculationSettings:
   partition: str = "hirshfeld"
   functional: str = DEFAULT_FUNCTIONAL
   family: str = "nc"                               # atomic dataset type
+  dataset_quality: str = "recommended"             # PSLibrary tier (USPP, PAW); NC has one
   accuracy_mode: str = "work"
   recommended_cutoffs: bool = True                 # take the cutoffs from the UPF files
   ecutwfc: float = 40.0                            # used when recommended_cutoffs is off
@@ -48,14 +53,15 @@ class CalculationSettings:
   unpaired_electrons: float = 0.0                  # per asymmetric unit, unpaired mode only
   site_moments: str = ""                           # "Cu1 1 Cu2 -1": signed starting moments
   spin_flip_ops: str = ""                          # operations that reverse them (see spin.py)
-  threads: int = 0                                 # 0: all cores (auto)
+  threads: int = 0                                 # 0: all cores but one (auto)
   diagnostics: bool = False
   d_min_margin: float = 0.02
 
   @property
   def thread_count(self) -> int:
-    """OpenMP threads to run with: the setting, or every logical core for auto."""
-    return self.threads or os.cpu_count() or 1
+    """OpenMP threads to run with: the setting, or for auto every logical core but
+    one, which stays free for Olex2 and file handling (as NoSpherA2 advises)."""
+    return self.threads or max(1, (os.cpu_count() or 1) - 1)
 
   def validated(self) -> "CalculationSettings":
     problems: List[str] = []
@@ -71,6 +77,9 @@ class CalculationSettings:
                       % (self.family, _labels(FAMILY_CHOICES)))
     elif self.functional in BY_NAME and self.family not in BY_NAME[self.functional].families:
       problems.append("%s requires norm-conserving pseudopotentials" % BY_NAME[self.functional].label)
+    if self.dataset_quality not in QUALITIES:
+      problems.append("Unknown explicit-electrons choice %r; choose %s"
+                      % (self.dataset_quality, _labels(QUALITY_CHOICES)))
     if self.accuracy_mode not in ACCURACY_MODES:
       problems.append("Unknown accuracy %r; choose %s" % (self.accuracy_mode, _labels(ACCURACY_CHOICES)))
     if self.ecutwfc <= 0 or self.ecutrho < 4 * self.ecutwfc:
@@ -96,7 +105,9 @@ def describe(s: CalculationSettings) -> List[str]:
   cutoffs = ("recommended" if s.recommended_cutoffs
              else "%.0f / %.0f Ry (wavefunction / density)" % (s.ecutwfc, s.ecutrho))
   return [
-    "Atomic datasets: " + label(FAMILY_CHOICES, s.family),
+    "Atomic datasets: " + label(FAMILY_CHOICES, s.family)
+    + ("" if s.family == "nc" else
+       ", explicit electrons: " + label(QUALITY_CHOICES, s.dataset_quality)),
     "Functional: " + (BY_NAME[s.functional].label if s.functional in BY_NAME else s.functional),
     "Cutoffs: " + cutoffs,
     "k-points: " + ("gamma" if s.kpoints is None else " ".join(map(str, s.kpoints))),
@@ -130,7 +141,7 @@ def parse_kpoints(text: Any) -> Optional[Tuple[int, int, int]]:
 
 
 def parse_threads(value) -> int:
-  """'auto', blank or 0 -> 0 (all cores); otherwise a thread count."""
+  """'auto', blank or 0 -> 0 (all cores but one); otherwise a thread count."""
   text = str(value if value is not None else "").strip().lower()
   if text in ("", "auto", "0", "all"):
     return 0
@@ -146,6 +157,7 @@ def from_params(get: Callable[[str, Any], Any]) -> CalculationSettings:
     partition=str(get("partition", d.partition)).strip().lower(),
     functional=str(get("functional", d.functional)).strip().lower(),
     family=str(get("family", d.family)).strip().lower(),
+    dataset_quality=str(get("dataset_quality", d.dataset_quality) or d.dataset_quality).strip().lower(),
     accuracy_mode=str(get("accuracy_mode", d.accuracy_mode)).strip().lower(),
     recommended_cutoffs=_as_bool(get("recommended_cutoffs", d.recommended_cutoffs)),
     ecutwfc=float(get("ecutwfc", d.ecutwfc)),

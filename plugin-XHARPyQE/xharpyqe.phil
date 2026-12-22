@@ -9,6 +9,9 @@ snum{
     family = nc
       .type = str
       .help = "Atomic datasets, generated with PBE: uspp (Ultrasoft pseudopotentials, PSLibrary) or nc (Norm-conserving pseudopotentials, ONCV), both with a matched all-electron reconstruction, or paw (PAW datasets)"
+    dataset_quality = recommended
+      .type = str
+      .help = "Explicit electrons in the GUI, for uspp and paw: recommended (Standard, the PSLibrary author's choice), high (More: also calculates the next inner shell, e.g. 3s3p of Fe, Ni, Cu, Zn, 4f of the lanthanides and Hf-Au) or low (Fewer, for quick tests); a missing tier falls back to recommended. nc has one recipe per element"
     accuracy_mode = work
       .type = str
       .help = "Convergence of the MBIS/EMBIS fit and angular grid of the one-centre corrections: test (quick checks), work (refinement cycles) or publish (final cycles)"
@@ -32,19 +35,19 @@ snum{
       .help = "SCF density mixing factor"
     spin_mode = closed
       .type = str
-      .help = "closed (closed shell), unpaired (the same moment in every asymmetric unit) or sites (starting moments per atom, optionally reversed by symmetry elements)"
+      .help = "closed (closed shell), unpaired (the same moment in every asymmetric unit) or sites (unpaired electrons per atom, optionally reversed by symmetry elements)"
     unpaired_electrons = 0
       .type = float
       .help = "Unpaired electrons per asymmetric unit, used by the unpaired spin mode; the cell moment is this times the asymmetric units in the cell. 0.5 suits a radical on a twofold special position. The sites mode takes the cell moment from the starting moments instead"
     site_moments = ""
       .type = str
-      .help = "Signed starting moments (Bohr magnetons) on asymmetric-unit atoms, e.g. 'Cu1 1 Cu2 -1'; blank puts no moment on any site"
+      .help = "Signed unpaired electrons per atom (Bohr magnetons, the starting guess) on asymmetric-unit atoms, e.g. 'Cu1 1 Cu2 -1'; blank puts no moment on any site"
     spin_flip_ops = ""
       .type = str
       .help = "Independent symmetry elements that reverse the site moments (k = 0 magnetic order), as x,y,z strings separated by ';' or numbers from spy.XHARPyQE.symops(); set by the checkboxes of the site-moment table"
     threads = auto
       .type = str
-      .help = "OpenMP threads used by xharpy-qe.x: auto (all cores) or a number"
+      .help = "OpenMP threads used by xharpy-qe.x: auto (all cores but one) or a number"
     diagnostics = False
       .type = bool
       .help = "Write detailed diagnostics, XH_* markers and internal timings to the XHARPy-QE log"

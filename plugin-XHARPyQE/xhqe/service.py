@@ -13,7 +13,7 @@ from typing import Optional
 
 from olexFunctions import OV
 
-from . import binaries, calculation, olex_model, refine_details, settings as settings_mod
+from . import binaries, calculation, olex_model, refine_details, settings as settings_mod, spin
 from .pseudo import PseudoLibrary, PseudoError
 
 
@@ -44,6 +44,25 @@ def _requested_charge() -> int:
     return int(float(str(value or 0).strip() or 0))
   except ValueError:
     return 0
+
+
+def _requested_multiplicity() -> int:
+  """The Multiplicity field of the NoSpherA2 panel (checked against the Spin setting)."""
+  try:
+    from variableFunctions import nsa2_get_param
+    value = nsa2_get_param("multiplicity", 1)
+  except ImportError:
+    value = OV.GetParam("snum.NoSpherA2.multiplicity", 1)
+  return spin.parse_multiplicity(value)
+
+
+def _modulation_vector() -> str:
+  """The q vector of a modulated structure (Olex2's spy.modulation), '' if none."""
+  try:
+    import Modulation
+    return str(Modulation.store.get("q") or "").strip()
+  except Exception:
+    return ""
 
 
 def _should_stop() -> bool:
@@ -81,8 +100,18 @@ class Service:
     if toolchain is None:
       raise binaries.InstallError("XHARPy-QE executables are not installed; run spy.XHARPyQE.install()")
     settings = self.settings()
+    q = _modulation_vector()
+    if q:
+      raise olex_model.StructureError(
+        "This structure has a modulation vector (q = %s). XHARPy-QE computes ordinary tables "
+        "only, not the satellite table (.tscm) a modulated refinement needs; use another "
+        "NoSpherA2 source or remove q." % q)
     cell, reflections = olex_model.current_structure(settings.d_min_margin)
     calculation.require_neutral(cell, _requested_charge())
+    conflict = spin.multiplicity_conflict(settings.spin_mode, settings.unpaired_electrons,
+                                          _requested_multiplicity())
+    if conflict:
+      raise calculation.CalculationError(conflict)
     name = OV.FileName()
     work_dir = os.path.join(OV.FilePath(), "olex2", "XHARPyQE")
     result = calculation.compute(cell, reflections, settings, toolchain,
@@ -93,7 +122,7 @@ class Service:
     if os.path.isfile(result.metadata):
       shutil.copyfile(result.metadata, target + ".model.json")
     run = refine_details.record(result.settings, toolchain.name, datetime.datetime.now(), target,
-                                result.unpaired, result.spin)
+                                result.unpaired, result.spin, result.recipes)
     refine_details.save(refine_details_path(target), run)
     report = os.path.join(OV.FilePath(), "%s_XHARPy-QE_citations.txt" % name)
     with open(report, "w", encoding="utf-8") as f:

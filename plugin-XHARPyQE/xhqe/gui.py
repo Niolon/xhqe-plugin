@@ -13,13 +13,15 @@ import hybrid_GUI as ui
 from olexFunctions import OV
 
 from . import functionals
-from .settings import ACCURACY_CHOICES, FAMILY_CHOICES, PARTITION_CHOICES, SPIN_CHOICES
+from .settings import (ACCURACY_CHOICES, FAMILY_CHOICES, PARTITION_CHOICES, QUALITY_CHOICES,
+                       SPIN_CHOICES)
 
 LABEL = 22   # % of the row for a label
 FIELD = 28   # % of the row for its field
 
 HELP = {
   "Atomic-Datasets": (
+    "# Atomic datasets (left)\n"
     "Atomic datasets describe each element's core region in the plane-wave "
     "calculation: Ultrasoft and Norm-conserving pseudopotentials, or PAW "
     "datasets, which reconstruct the all-electron wavefunction. Ultrasoft "
@@ -27,10 +29,34 @@ HELP = {
     "all-electron reconstruction for the form factors.\n\n"
     "The datasets are generated with PBE on first use and cached in the Olex2 "
     "data folder.\n\n"
+    "# Functional (right)\n"
     "The functional list depends on the datasets: R2SCAN is a meta-GGA and "
     "requires norm-conserving pseudopotentials. Functionals are sorted by their "
     "performance in the XHARPy-QE functional benchmark, best first. The SCF uses "
     "the selected functional on top of the PBE datasets."),
+  "Explicit-Electrons": (
+    "# Explicit electrons (right)\n"
+    "Ultrasoft and PAW datasets only. The innermost electrons of each atom are held fixed, as in the free atom; "
+    "only the outer electrons are calculated in the crystal. This setting decides "
+    "how many of the inner electrons are calculated as well.\n\n"
+    "Standard: a well-tested choice for every element. Keep it unless one of the "
+    "cases below applies.\n\n"
+    "More (slower): also calculates the next inner shell. Use it with "
+    "high-resolution data of heavier atoms, and for the elements where Standard "
+    "holds that shell fixed:\n"
+    "- Fe, Ni, Cu, Zn, Pd, Ag, Cd, Ir, Pt, Hg\n"
+    "- Hf to Au\n"
+    "- Ce to Lu (also needed for a moment on the 4f electrons)\n"
+    "- Ge, As, Se, Br, Sb, Te, I\n"
+    "For all other elements, More calculates the same electrons as Standard. "
+    "More raises the cutoffs and the run time: Fe has 16 instead of 8 calculated "
+    "electrons and needs 71 instead of 46 Ry.\n\n"
+    "Fewer (faster): for quick tests only. Elements without such a dataset use "
+    "Standard.\n\n"
+    "Each choice is prepared once and kept; changing it starts the next cycle "
+    "from scratch. The datasets used (PSLibrary recipes) are listed in the "
+    "console, the table header and the CIF. Norm-conserving datasets offer one "
+    "choice per element, so the setting is hidden for them."),
   "Cutoffs": (
     "The plane-wave cutoffs set the size of the basis. Use recommended takes the "
     "largest cutoffs suggested by the "
@@ -41,15 +67,23 @@ HELP = {
     "the highest Miller index of the data. Untick to enter both cutoffs (in Ry) "
     "yourself; they are then checked against the data resolution."),
   "SCF-Options": (
-    "k-points: 'gamma' runs at the Gamma point only, which suits most molecular "
+    "# k-points (left)\n"
+    "'gamma' runs at the Gamma point only, which suits most molecular "
     "crystals. Give three integers, such as 2 2 1, for a Monkhorst-Pack grid in "
     "small cells.\n\n"
-    "Threads: OpenMP threads used by xharpy-qe.x; auto uses every core.\n\n"
+    "# Threads (right)\n"
+    "OpenMP threads used by xharpy-qe.x; auto uses every core but one, which "
+    "stays free for Olex2.\n\n"
+    "# Restarts between cycles\n"
     "Each HAR cycle starts from the density, wavefunctions and partition of the "
     "previous cycle when the model only moved a little: same settings, same atoms "
     "and element types, same cell, and no atom moved by more than 0.3 A. "
     "Otherwise it starts from scratch, and the console says why. A restarted run "
-    "that fails is repeated from scratch automatically."),
+    "that fails is repeated from scratch automatically.\n\n"
+    "# Work folder\n"
+    "The calculation writes large temporary files to olex2/XHARPyQE next to the "
+    "structure. Keep the structure in a local folder, not in Dropbox, OneDrive or "
+    "another synchronised folder."),
   "Spin": (
     "Closed shell: a spin-restricted calculation; a cell with an odd number of "
     "electrons cannot be computed.\n\n"
@@ -60,22 +94,37 @@ HELP = {
     "total must be a whole number with the parity of the cell's electron count.\n\n"
     "The line below shows the resulting count per unit cell, or in red why the "
     "input is refused.\n\n"
-    "Site moments: starting moments per atom, for broken-symmetry and "
+    "Site moments: unpaired electrons per atom, for broken-symmetry and "
     "antiferromagnetic states; the cell moment follows from them. See the help of "
     "the table.\n\n"
-    "The total density of both spin channels is partitioned."),
+    "The total density of both spin channels is partitioned.\n\n"
+    "# Charge and Multiplicity (NoSpherA2 Properties)\n"
+    "XHARPy-QE uses the Charge field of the NoSpherA2 Properties: the unit cell must "
+    "be neutral, so it must be 0. Multiplicity (2S + 1) describes one molecule: "
+    "leave it at 1, or make it agree with Spin. Unpaired electrons takes "
+    "Multiplicity - 1 as its starting value; Closed shell needs Multiplicity 1. "
+    "A disagreement is shown in red below Spin and stops the calculation. Site "
+    "moments ignore Multiplicity: the spin follows from the unpaired electrons per "
+    "atom."),
   "Site-Moments": (
-    "Starting moments: unpaired electrons on an atom of the asymmetric unit, signed "
+    "Unpaired electrons per atom (Bohr magnetons) on the atoms of the asymmetric "
+    "unit, signed "
     "(e.g. Cu1 1, Cu2 -1). Blank = none. Only a starting guess. The info box of a "
-    "row lists common values for its elements.\n\n"
+    "row lists common values for its elements. After editing the model, Update list "
+    "reads the atoms and symmetry again; moments of deleted or renamed atoms are "
+    "removed.\n\n"
     "Reversing elements: tick a symmetry element to put the opposite moment on its "
     "images. It applies to all atoms alike; the only per-atom choice is the sign. "
     "Greyed: no consistent order, or it maps an atom with a moment onto itself.\n\n"
+    "Antiferromagnetically coupled centres get opposite signs, within the asymmetric "
+    "unit or by a reversing element. A cell moment of 0 does not mean a "
+    "non-magnetic structure.\n\n"
     "Cell moment: the sum of the moments over the unit cell (an atom on a special "
     "position once, reversed images negative), rounded to a whole count that fits "
     "the electrons; 0 for an antiferromagnetic order. Only magnetic cells equal to "
     "the unit cell; runs are slower (less symmetry)."),
   "Partition": (
+    "# Partition (left)\n"
     "Hirshfeld: stockholder partitioning with spherical pro-atoms. With PAW "
     "datasets these are all-electron valence atoms and the one-centre "
     "corrections are partitioned on atom-centred grids, so the result does not "
@@ -86,19 +135,26 @@ HELP = {
     "DSDS: each atom in a fixed centred Gaussian/Slater spherical-harmonic basis, "
     "fitted over the requested reflections. The fit is weighted in reciprocal space "
     "with U_iso (U_eq for anisotropic atoms) of every atom in the current model.\n\n"
-    "Accuracy sets the convergence of the MBIS/EMBIS fit and the angular grid of "
+    "# Accuracy (right)\n"
+    "Sets the convergence of the MBIS/EMBIS fit and the angular grid of "
     "the one-centre corrections: Test for quick checks, Work for the refinement "
-    "cycles, Publish for the final cycles."),
+    "cycles, Publish for the final cycles. NoSpherA2's Test, Work and Final "
+    "buttons set it to Test, Work and Publish."),
   "Iterative-HAR": (
-    "Iterative repeats table calculation and refinement until the model "
-    "converges; Max Cycles limits the number of cycles. Both are NoSpherA2 "
-    "settings shared with the other table sources.\n\n"
-    "Without Iterative, Update .tscb computes one table for the current model."),
+    "# Iterative (left)\n"
+    "Repeats table calculation and refinement until the model converges. Both "
+    "Iterative and Max Cycles are NoSpherA2 settings shared with the other table "
+    "sources.\n\n"
+    "# Update .tscb / Max Cycles (right)\n"
+    "Without Iterative, Update .tscb computes one table for the current model. "
+    "With Iterative, Max Cycles limits the number of cycles."),
   "Diagnostics": (
-    "Diagnostics output writes detailed diagnostics, XH_* markers and internal "
+    "# Diagnostics output (left)\n"
+    "Writes detailed diagnostics, XH_* markers and internal "
     "timings to the XHARPy-QE log in the olex2/XHARPyQE folder next to the "
     "structure. Without it the log keeps a short summary per stage.\n\n"
-    "Status prints the installed XHARPy-QE version, the data folders and the "
+    "# Status (right)\n"
+    "Prints the installed XHARPy-QE version, the data folders and the "
     "current settings."),
 }
 
@@ -157,6 +213,23 @@ def _check(key: str, label: str, refresh: bool = False, width: int = 2 * (LABEL 
                              "spy.SetParam('snum.xharpyqe.%s', True)%s" % (key, update),
                              "spy.SetParam('snum.xharpyqe.%s', False)%s" % (key, update),
                              width=width)
+
+
+def _check_cell(key: str, label: str, refresh: bool = False, width: int = FIELD) -> str:
+  """A checkbox and its label inside one cell of exactly `width` %, so that the
+  checkbox (wider than the 1% cell labeled_checkbox gives it) cannot push the
+  cells to its right out of line with the rows above and below."""
+  update = " >> html.Update()" if refresh else ""
+  box = ui.checkbox("XHQE_" + key, label, _get(key),
+                    "spy.SetParam('snum.xharpyqe.%s', True)%s" % (key, update),
+                    "spy.SetParam('snum.xharpyqe.%s', False)%s" % (key, update))
+  return """
+  <td width="%d%%" align="left">
+    <table border="0" width="100%%" cellpadding="0" cellspacing="0"><tr>
+      <td width="1%%" align="left">%s</td>
+      <td align="left"><b>%s </b></td>
+    </tr></table>
+  </td>""" % (width, box, label)
 
 
 def _caption(text: str) -> str:
@@ -239,18 +312,24 @@ def _moment_help(cell, row) -> str:
   if not elements:
     return "Site-Moments"
   key = "Common-Moments-" + "-".join(elements)
-  blocks = ["<b>%s</b><br>%s" % (e, "<br>".join(_attr(part) for part in
-                                               spin.moment_hint(e).split("; ")))
+  from .pseudo import quality_note
+  blocks = ["<b>%s</b><br>%s%s" % (e, "<br>".join(_attr(part) for part in
+                                                 spin.moment_hint(e).split("; ")),
+                                  "<br><i>%s</i>" % _attr(quality_note(e)) if quality_note(e) else "")
             for e in elements]
   OV.SetVar(_help_var(key), "<br><br>".join(blocks)
-            + "<br><br><i>Unpaired electrons per atom (Bohr magnetons), as a starting guess.</i>")
+            + "<br><br><i>Unpaired electrons per atom (2S, Bohr magnetons), as a starting "
+               "guess. Unreliable for metal-metal bonds and low oxidation states.</i>")
   return key
 
 
 def _help_html(text: str) -> str:
-  """Help boxes render HTML: keep the paragraphs and line breaks of the help text."""
+  """Help boxes render HTML: keep the paragraphs and line breaks of the help text;
+  a line starting with "# " is a bold heading (one per control of a two-part row)."""
   import html
-  return html.escape(text, quote=False).replace("\n", "<br>")
+  lines = [("<b>%s</b>" % html.escape(l[2:], quote=False)) if l.startswith("# ")
+           else html.escape(l, quote=False) for l in text.split("\n")]
+  return "<br>".join(lines)
 
 
 def _spin_check(cell, sites: bool) -> str:
@@ -266,28 +345,71 @@ def _spin_check(cell, sites: bool) -> str:
   except (spin.SpinError, ValueError) as e:
     return _note("Spin", str(e), error=True)
   if sites and not setup.site_moments:
-    return _note("Site-Moments", "No starting moments yet: closed shell.")
+    return _note("Site-Moments", "No unpaired electrons set yet: closed shell.")
   return _note("Spin", "Gives %d unpaired electron(s) per unit cell (%d asymmetric units)."
                % (setup.tot_magnetization, cell.asu_count))
+
+
+def _tidy_spin_params(cell) -> str:
+  """Remove starting moments of atoms that were deleted or renamed, and reversing
+  elements the structure no longer has; a note says what was removed."""
+  from . import spin
+  notes = []
+  stored = str(OV.GetParam("snum.xharpyqe.site_moments", "") or "")
+  text, dropped, broken = spin.tidy_site_moments(stored, cell.labels)
+  if text != stored.strip():
+    OV.SetParam("snum.xharpyqe.site_moments", text)
+  if dropped:
+    notes.append("Removed the unpaired electrons of %s: no longer in the model "
+                 "(deleted or renamed)." % ", ".join(dropped))
+  if broken:
+    notes.append("Ignored %s in the stored moments: no number given."
+                 % ", ".join("'%s'" % b for b in broken))
+  stored = str(OV.GetParam("snum.xharpyqe.spin_flip_ops", "") or "")
+  text, dropped = spin.tidy_generators(stored, cell)
+  if text != stored.strip():
+    OV.SetParam("snum.xharpyqe.spin_flip_ops", text)
+  if dropped:
+    notes.append("Unticked %s: not a symmetry element of this structure any more."
+                 % "; ".join(dropped))
+  return "".join(_note("Site-Moments", n) for n in notes)
 
 
 def _spin_rows() -> str:
   """Spin mode; the unpaired electrons per asymmetric unit; or, for site moments, a
   table of starting moments and of the independent symmetry elements that may
   reverse them, greyed out where no consistent order allows it."""
+  from . import spin
+  from .service import _requested_multiplicity
   mode = str(OV.GetParam("snum.xharpyqe.spin_mode", "closed")).strip().lower()
+  multiplicity = _requested_multiplicity()
+  try:
+    unpaired = float(OV.GetParam("snum.xharpyqe.unpaired_electrons", 0) or 0)
+  except ValueError:
+    unpaired = 0.0
+  if mode == "unpaired" and unpaired == 0 and multiplicity > 1:
+    unpaired = float(multiplicity - 1)    # NoSpherA2's Multiplicity as the default
+    OV.SetParam("snum.xharpyqe.unpaired_electrons", unpaired)
   first = _combo("spin_mode", "Spin", SPIN_CHOICES, _set("spin_mode") + " >> html.Update()")
   if mode == "unpaired":
     first += _text("unpaired_electrons", "Unpaired e/ASU", refresh=True)
+  elif mode == "sites":
+    first += ui.button("XHQE_Update_Sites", "Update list", "html.Update()", width=LABEL + FIELD,
+                       hint="Read the atoms and symmetry of the current model again")
   head = _row("Spin", first)
+  conflict = spin.multiplicity_conflict(mode, unpaired, multiplicity)
+  if conflict:
+    head += _note("Spin", conflict, error=True)
   if mode not in ("unpaired", "sites"):
     return head
 
-  from . import olex_model, spin
+  from . import olex_model
   try:
     cell = olex_model.current_cell()
     if mode == "unpaired":
       return head + _spin_check(cell, sites=False)
+    # the model may have changed since the moments were set: drop what no longer fits
+    head += _tidy_spin_params(cell)
     moments = spin.parse_site_moments(OV.GetParam("snum.xharpyqe.site_moments", ""), cell.labels)
     elements = spin.elements(cell, moments)
   except Exception as e:
@@ -296,7 +418,7 @@ def _spin_rows() -> str:
 
   # starting moments: a fixed grid of two atoms per row, padded so an odd last
   # atom keeps its width; hydrogen only once it carries a moment
-  rows += _heading("Site-Moments", "Starting moments (Bohr magnetons; blank = none)")
+  rows += _heading("Site-Moments", "Unpaired electrons per atom")
   shown = [(l, a) for l, a in zip(cell.labels, cell.representatives)
            if cell.atoms[a].element != "H" or moments.get(l)]
   cells = []
@@ -328,8 +450,7 @@ def _spin_rows() -> str:
   if not elements:
     return (head + _spin_check(cell, sites=True) + rows
             + _heading("Site-Moments", "No symmetry element can reverse the spins (P1)"))
-  rows += _heading("Site-Moments", "Symmetry elements that reverse the spins "
-                   "(applied to all atoms; greyed: not possible here)")
+  rows += _heading("Site-Moments", "Symmetry elements that reverse the spins")
   for number, e in enumerate(elements, start=1):
     text = "%s&nbsp;&nbsp;&nbsp;%s" % (e.name, e.label.replace(",", ", "))
     if not e.available:
@@ -344,6 +465,38 @@ def _spin_rows() -> str:
       check = check.replace('disabled="false"', 'disabled="true"')
     rows += _row("Site-Moments", check)
   return head + _spin_check(cell, sites=True) + rows
+
+
+def _quality_hint() -> str:
+  """Which elements of the current model Explicit electrons: More changes ('' without a model)."""
+  from . import olex_model
+  from .pseudo import HIGH_ADDS
+  try:
+    elements = list(dict.fromkeys(a.element for a in olex_model.current_cell().atoms))
+  except Exception:
+    return ""
+  changed = ["%s (%s)" % (e, HIGH_ADDS[e]) for e in elements if e in HIGH_ADDS]
+  if not changed:
+    return "In this structure, More calculates the same electrons as Standard."
+  return ("In this structure, More also calculates the inner shells of %s; the other "
+          "elements are calculated as with Standard." % ", ".join(changed))
+
+
+def _cutoff_row(family: str) -> str:
+  """'Use recommended' and, for PSLibrary datasets, Explicit electrons next to it;
+  the info button then also explains that choice for the current structure."""
+  if family == "nc":
+    return _row("Cutoffs", _caption("Cutoffs/Basis"),
+                _check("recommended_cutoffs", "Use recommended", refresh=True,
+                       width=2 * (LABEL + FIELD) - LABEL))
+  key = "Cutoffs-Basis"
+  hint = _quality_hint()
+  OV.SetVar(_help_var(key), _help_html("# Cutoffs/Basis (left)\n" + HELP["Cutoffs"] + "\n\n"
+                                       + HELP["Explicit-Electrons"]
+                                       + ("\n\n" + hint if hint else "")))
+  return _row(key, _caption("Cutoffs/Basis"),
+              _check_cell("recommended_cutoffs", "Use recommended", refresh=True),
+              _combo("dataset_quality", "Explicit electrons", QUALITY_CHOICES))
 
 
 def settings_block() -> str:
@@ -362,10 +515,7 @@ def settings_block() -> str:
          _combo("family", "Atomic datasets", FAMILY_CHOICES,
                 "spy.XHARPyQE.set_family(html.GetValue('~name~')) >> html.Update()"),
          _combo("functional", "Functional", usable))
-    + _row("Cutoffs",
-           _caption("Cutoffs/Basis"),
-           _check("recommended_cutoffs", "Use recommended", refresh=True,
-                  width=2 * (LABEL + FIELD) - LABEL))
+    + _cutoff_row(family)
     + _row("Cutoffs",
            _text("ecutwfc", "Wavefunction (Ry)", disabled=recommended),
            _text("ecutrho", "Density (Ry)", disabled=recommended))
