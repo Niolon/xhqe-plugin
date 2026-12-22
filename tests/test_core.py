@@ -168,6 +168,17 @@ class FakePseudos:
     return paths
 
 
+class LicenseTest(unittest.TestCase):
+  def test_installed_plugin_carries_the_licence(self):
+    # install.py copies only plugin-XHARPyQE, so the BSD notice must be inside it too
+    root = os.path.join(os.path.dirname(__file__), "..")
+    with open(os.path.join(root, "LICENSE")) as a, \
+         open(os.path.join(root, "plugin-XHARPyQE", "LICENSE")) as b:
+      text = a.read()
+      self.assertEqual(text, b.read())
+    self.assertIn("BSD 3-Clause License", text)
+
+
 class MultiplicityTest(unittest.TestCase):
   def test_parse(self):
     self.assertEqual(spin.parse_multiplicity("3"), 3)
