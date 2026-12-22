@@ -209,6 +209,7 @@ class PseudoLibrary:
       try:
         out = subprocess.run([self.generators[family], "--list"], stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             env=dict(os.environ, OMP_NUM_THREADS="1"),
                              timeout=120, creationflags=flags).stdout
       except (OSError, subprocess.SubprocessError) as e:
         raise PseudoError("Could not list the PSLibrary recipes: %s" % e)
